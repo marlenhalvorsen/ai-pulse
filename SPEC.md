@@ -1,6 +1,6 @@
 # AI Pulse — Technical Specification
 
-> This file is the detailed reference. Claude Code reads CLAUDE.md for instructions. Humans read this for the full picture.
+> See [AGENTS.md](AGENTS.md) for the shared development instructions.
 
 ---
 
@@ -19,7 +19,7 @@ The AI world moves fast. New papers, tools, videos, podcasts, and debates emerge
 | API | C# .NET 8 — ASP.NET Core Web API, minimal API style (`AiPulse.Api`) |
 | Frontend | Blazor WASM (`AiPulse.Client`) |
 | Database | SQLite via Entity Framework Core |
-| Background Jobs | Hangfire with SQLite storage (persists across restarts) |
+| Ingestion Scheduler | GitHub Actions (daily at 06:00 UTC) |
 | HTTP Client | `IHttpClientFactory` per named client |
 | Testing | xUnit + Moq + FluentAssertions |
 | API hosting | Oracle Cloud free-tier VM · Cloudflare Tunnel · systemd |
@@ -37,7 +37,7 @@ Strict dependency rule: **Domain ← Application ← Infrastructure ← Api**
 ```
 AiPulse.Domain          # Pure models, enums — no dependencies
 AiPulse.Application     # Use cases, interfaces, DTOs — references Domain only
-AiPulse.Infrastructure  # Fetchers, EF Core, Hangfire — references Application
+AiPulse.Infrastructure  # Fetchers, EF Core, refresh job — references Application
 AiPulse.Api             # ASP.NET host, DI wiring, endpoints — references Application
 AiPulse.Client          # Blazor WASM frontend — references Application + Domain
 AiPulse.Tests           # All tests — xUnit + Moq + FluentAssertions
@@ -86,7 +86,7 @@ AiPulse/
     Program.cs
     Api/
       TrendingEndpoints.cs      # GET /api/trending, GET /api/source/{name}
-      IngestEndpoints.cs        # POST /api/ingest/reddit
+      IngestEndpoints.cs        # POST /api/ingest/refresh
     Middleware/SecurityHeadersMiddleware.cs
     appsettings.json
   AiPulse.Client/
@@ -144,9 +144,9 @@ AiPulse/
 - PodcastFetcher (curated RSS feeds)
 - UrlClassifier mapping links to ContentType
 - ContentRepository (EF Core + SQLite)
-- TrendRefreshJob via Hangfire (every 6 hours, SQLite-backed)
+- TrendRefreshJob invoked by GitHub Actions daily at 06:00 UTC
 - Public read-only API: `GET /api/trending`, `GET /api/source/{name}`
-- Secret-gated ingest trigger: `POST /api/ingest/reddit`
+- Secret-gated ingest trigger: `POST /api/ingest/refresh`
 - Blazor WASM frontend — row-based layout per content type
 - Rate limiting (60 req/min per IP, 429 on breach)
 - Security headers middleware (CSP, HSTS, X-Frame-Options, etc.)
@@ -154,7 +154,6 @@ AiPulse/
 - Full TDD test suite for all domain logic, fetchers, and API endpoints
 - Deploy pipeline: GitHub Actions → Oracle Cloud VM (API) + Cloudflare Pages (frontend)
 - Cloudflare Tunnel exposing API at `api.marlenhalvorsen.dev` (no open inbound ports)
-- Daily GitHub Actions scheduled trigger for data refresh
 
 ### 🔵 Should Have
 
@@ -207,8 +206,8 @@ TrendScore = (upvotes × 0.6) + (comments × 0.3) + (recency_boost × 0.1)
 ```
 
 - Items older than 7 days decay to zero
-- Refreshed every 6 hours via Hangfire
-- Triggered on startup (all environments) and via `POST /api/ingest/reddit`
+- Refreshed via `POST /api/ingest/refresh` by GitHub Actions daily at 06:00 UTC, with manual dispatch available
+- Startup creates the application database as needed and runs the existing podcast description cleanup
 - All scoring logic lives exclusively in `TrendScoreCalculator`
 
 ---
@@ -254,15 +253,15 @@ Returns trending items filtered to a single source.
 - `sourceName`: `HackerNews`, `DevTo`, `GitHub`, `ProductHunt`, `Podcast`, `Reddit`
 - Query parameters: `limit` (default 20, max 50), `window` (`day` or `week`)
 
-### `POST /api/ingest/reddit`
+### `POST /api/ingest/refresh`
 
-Triggers `TrendRefreshJob` as a background task for all registered sources, including
-Reddit. Called by the daily GitHub Actions workflow. A `202 Accepted` response
-confirms acceptance of the refresh request, not successful ingestion from Reddit.
+Awaits `TrendRefreshJob` and returns a JSON `sources` array. Each entry contains the fetcher name in `source` and a `succeeded` boolean. Success requires both fetching and persistence. A successful fetch can return zero items. The response exposes only source names and outcomes.
 
-- Auth: `X-Ingest-Secret` request header, value must match `RedditIngest__Secret` env var on server
-- Returns `202 Accepted` immediately; job runs in background
-- Returns `401 Unauthorized` if header is missing or wrong
+- The `X-Ingest-Secret` request header must match `RedditIngest__Secret` on the server. Missing or incorrect credentials return `401 Unauthorized`.
+- `200 OK` means one or more sources succeeded, including partial success.
+- `502 Bad Gateway` means every source failed.
+
+Sources fetch concurrently and write sequentially within each refresh, using a separate database scope for each source. Each source has a 60-second default budget for fetching and persisting. The workflow allows 110 seconds for the request and three minutes for the job. Keep these limits within the production proxy timing budget.
 
 ---
 
@@ -275,7 +274,7 @@ Browser → Cloudflare Pages (marlenhalvorsen.dev)
                ↓ HTTPS API calls to api.marlenhalvorsen.dev
          Cloudflare Tunnel → Oracle Cloud VM → AiPulse.Api (systemd, port 5000)
                                                      ↓
-                                               SQLite + Hangfire (SQLite-backed)
+                                               SQLite
 ```
 
 On pushes to `main`, GitHub Actions publishes `AiPulse.Client` with
@@ -295,14 +294,9 @@ the service, and checks that systemd reports it active. This checks service stat
 not HTTP availability or end-to-end ingestion. An existing `ai-pulse-api` service
 and sudo access for the SSH deploy user are required.
 
-`AiPulse.Api/appsettings.Production.json` puts the application and Hangfire databases
-at `/var/lib/ai-pulse/aipulse.db` and `/var/lib/ai-pulse/hangfire.db`. These files
-survive app-directory replacement. The move to persistent storage intentionally
-starts with fresh databases in `/var/lib/ai-pulse/`. Previous SQLite data from
-`/opt/ai-pulse/app` is not migrated by design; the deployment replaces that app
-directory.
-Local development uses the relative filenames `aipulse.db` and `hangfire.db`.
-Hangfire receives the `DataSource` filename parsed from its connection string.
+`AiPulse.Api/appsettings.Production.json` puts the application database at
+`/var/lib/ai-pulse/aipulse.db`, where it survives app-directory replacement.
+Local development uses the relative filename `aipulse.db`.
 
 ### GitHub Actions Workflows
 
@@ -313,7 +307,7 @@ Hangfire receives the `DataSource` filename parsed from its connection string.
 | `deploy-api.yml` | Push to `main` | Publishes and stages the API, installs the systemd storage drop-in, swaps the release, and checks service state |
 | `deploy.yml` | Push to `main` | Publishes the Blazor client, checks the static output, and deploys it to Cloudflare Pages with Wrangler |
 | `diagnose-api.yml` | Manual | Reports API service state, redacted journal diagnostics, and SQLite directory metadata and database-file existence |
-| `ingest-reddit.yml` | Daily at 06:00 UTC or manual | Calls the secret-gated `POST /api/ingest/reddit` endpoint to start a background refresh of all registered sources |
+| `ingest-refresh.yml` | Daily at 06:00 UTC or manual | Calls the secret-gated `POST /api/ingest/refresh` endpoint and waits for the per-source results |
 
 ### Environment Variables (VM)
 
@@ -321,10 +315,10 @@ Hangfire receives the `DataSource` filename parsed from its connection string.
 |---|---|
 | `ASPNETCORE_ENVIRONMENT` | `Production` |
 | `ASPNETCORE_URLS` | `http://localhost:5000` |
-| `RedditIngest__Secret` | Shared secret for `/api/ingest/reddit` |
+| `RedditIngest__Secret` | Shared secret for `/api/ingest/refresh` |
 | `ProductHunt__DeveloperToken` | Product Hunt Developer API token (required for startup) |
 | `ConnectionStrings__DefaultConnection` | Optional SQLite connection-string override. Production default is `DataSource=/var/lib/ai-pulse/aipulse.db`. |
-| `ConnectionStrings__HangfireConnection` | Optional SQLite connection-string override. Production default is `DataSource=/var/lib/ai-pulse/hangfire.db`. |
+| `TrendRefresh__SourceTimeout` | Optional per-source time budget. Default is `00:01:00`. |
 
 Set these variables in the API service environment on the VM. The API validates
 `ProductHunt__DeveloperToken` at startup. Connection-string environment overrides

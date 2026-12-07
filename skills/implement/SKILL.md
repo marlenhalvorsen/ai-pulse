@@ -45,7 +45,7 @@ Domain ← Application ← Infrastructure ← Web
 ```
 feat: implement {feature}
 
-Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>
+AI-Assisted-By: {actual agent name}
 ```
 
 ## Stop condition

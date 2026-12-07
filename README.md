@@ -5,7 +5,7 @@
 
 > **Live at [marlenhalvorsen.dev](https://marlenhalvorsen.dev)**
 
-> ⚠️ **Under active development.** This project is being built in public using Claude Code. Expect breaking changes.
+> ⚠️ **Under active development.** This project is being built in public with Claude Code and OpenAI Codex. Expect breaking changes.
 
 > **What the AI world is talking about right now.**
 
@@ -21,8 +21,7 @@ governing Claude Code's behaviour, defined the MoSCoW priorities, built the skil
 pipeline (write-tests → implement → review → pr → docs), and reviewed every PR
 before merge.
 
-See [CLAUDE.md](CLAUDE.md) for the architectural contract I wrote governing
-Claude Code's behaviour.
+See [AGENTS.md](AGENTS.md) for the shared development instructions used by Codex and Claude Code.
 
 ---
 ### AI-Assisted Development
@@ -56,7 +55,7 @@ The AI world moves fast. New papers, tools, videos, and debates emerge daily —
 
 AI Pulse is that place. A free, read-only platform that surfaces what the AI community is discussing across podcasts, videos, articles, newsletters, and discussions — ranked by real social momentum. No login. No tracking. No algorithms.
 
-It is also an experiment in agentic coding — where Claude Code writes the code, and I stay at the wheel. I define the architecture, review every pull request, and decide what gets merged. Claude Code implements. Built in public. Human in the loop.
+It is also an experiment in agentic coding. Claude Code and OpenAI Codex implement changes. I define the architecture, review every pull request, and decide what gets merged.
 
 ---
 
@@ -68,12 +67,12 @@ Every feature follows the same disciplined pipeline — no exceptions.
 
 | Document | Purpose |
 |---|---|
-| [`CLAUDE.md`](CLAUDE.md) | Architecture decisions, engineering rules, and non-negotiable constraints — the contract between human architect and AI engineer |
+| [`AGENTS.md`](AGENTS.md) | Shared engineering rules, workflow, and security constraints. Claude Code loads them through [`CLAUDE.md`](CLAUDE.md). |
 | [`SPEC.md`](SPEC.md) | Full technical specification: stack, layer map, API contract, MoSCoW priorities, hosting architecture |
 
-`CLAUDE.md` is not a style guide. It is an architectural contract: strict TDD rules, SOLID/DRY enforcement, layer boundaries, git workflow, and security constraints. Claude Code reads it at the start of every session and cannot deviate from it.
+Both agents follow the same TDD rules, SOLID and DRY principles, layer boundaries, Git workflow, and security constraints.
 
-### TDD pipeline via specialized Claude skills
+### TDD pipeline via shared skills
 
 Each feature moves through a fixed sequence of focused, single-purpose skills:
 
@@ -86,7 +85,7 @@ Each feature moves through a fixed sequence of focused, single-purpose skills:
     └── /docs           → updates README.md and SPEC.md to reflect the merged feature
 ```
 
-No production code is written before a failing test exists. The pipeline enforces this — Claude Code cannot skip steps. A human reviews and approves every PR before it merges to `main`.
+No production code is written before a failing test exists. The pipeline enforces the same sequence for both agents. A human reviews and approves every PR before it merges to `main`.
 
 ### How this prevents breaking changes
 
@@ -117,7 +116,7 @@ Every merged PR has passing tests, passes CI, respects the architecture, and was
 | API | C# .NET 8 — ASP.NET Core Web API (`AiPulse.Api`) |
 | Frontend | Blazor WASM (`AiPulse.Client`) |
 | Database | SQLite via Entity Framework Core |
-| Background Jobs | Hangfire (SQLite storage) |
+| Ingestion Scheduler | GitHub Actions (daily at 06:00 UTC) |
 | Testing | xUnit + Moq + FluentAssertions |
 | API hosting | Oracle Cloud free-tier VM + Cloudflare Tunnel |
 | Frontend hosting | Cloudflare Pages |
@@ -158,7 +157,7 @@ Browser → Cloudflare Pages (static WASM files)
                ↓ API calls to api.marlenhalvorsen.dev
          Cloudflare Tunnel → Oracle Cloud VM → AiPulse.Api (systemd, port 5000)
                                                      ↓
-                                               SQLite + Hangfire
+                                               SQLite
 ```
 
 The Blazor WASM client is served as static files from Cloudflare Pages. All API calls are routed through a Cloudflare Tunnel to `AiPulse.Api` on an Oracle Cloud free-tier VM — no inbound ports are open on the VM.
@@ -176,11 +175,9 @@ Production deployments are managed through GitHub Actions, with `main` as the pr
 | `deploy-api.yml` | Push to `main` | Publishes and stages the API, installs the systemd storage drop-in, swaps the release, and checks service state |
 | `deploy.yml` | Push to `main` | Publishes the Blazor client, checks the static output, and deploys it to Cloudflare Pages with Wrangler |
 | `diagnose-api.yml` | Manual | Reports API service state, redacted journal diagnostics, and SQLite directory metadata and database-file existence |
-| `ingest-reddit.yml` | Daily at 06:00 UTC or manual | Calls the secret-gated `POST /api/ingest/reddit` endpoint to start a background refresh of all registered sources |
+| `ingest-refresh.yml` | Daily at 06:00 UTC or manual | Calls the secret-gated `POST /api/ingest/refresh` endpoint and waits for the per-source results |
 
-A successful ingest request confirms that the background refresh was accepted; it
-does not confirm successful ingestion from Reddit. The API deployment checks
-systemd service state, not HTTP availability or end-to-end ingestion.
+GitHub Actions is the only scheduler for the full refresh. The endpoint returns HTTP 200 when at least one source fetches and persists successfully, and HTTP 502 when all sources fail. The JSON response lists the outcome of each source, so a Reddit failure can appear in the workflow logs while the run succeeds.
 
 ### Repository secrets
 
@@ -191,7 +188,7 @@ systemd service state, not HTTP availability or end-to-end ingestion.
 | `ORACLE_SSH_KEY` | `deploy-api.yml`, `diagnose-api.yml` | Private key (PEM) |
 | `CLOUDFLARE_API_TOKEN` | `deploy.yml` | Pages edit permissions |
 | `CLOUDFLARE_ACCOUNT_ID` | `deploy.yml` | Cloudflare account ID |
-| `REDDIT_INGEST_SECRET` | `ingest-reddit.yml` | Shared secret for `/api/ingest/reddit` |
+| `REDDIT_INGEST_SECRET` | `ingest-refresh.yml` | Shared secret for `/api/ingest/refresh` |
 
 Set `ProductHunt__DeveloperToken` in the API service environment on the VM. The API validates it at startup.
 
@@ -235,11 +232,10 @@ sudo systemctl enable --now ai-pulse-api
 # cloudflared tunnel run ai-pulse
 ```
 
-### Persistent production databases
+### Persistent production database
 
 `appsettings.Production.json` stores the application database at
-`/var/lib/ai-pulse/aipulse.db` and the Hangfire database at
-`/var/lib/ai-pulse/hangfire.db`. Local development keeps the existing relative paths.
+`/var/lib/ai-pulse/aipulse.db`. Local development uses `aipulse.db`.
 
 The API deployment workflow installs a systemd drop-in that selects the Production
 environment and sets `StateDirectory=ai-pulse` with mode `0750`. On service startup,
@@ -252,11 +248,9 @@ The move to persistent storage intentionally starts with fresh databases in
 by design; the deployment replaces that app directory. The workflow requires an
 existing `ai-pulse-api` service and sudo access for the SSH deploy user.
 
-If `ConnectionStrings__DefaultConnection` or `ConnectionStrings__HangfireConnection`
-is set in the service environment, it overrides the corresponding JSON connection
-string. Use a SQLite connection string with an absolute `DataSource` under
-`/var/lib/ai-pulse/`. Hangfire receives the `DataSource` filename parsed from its
-connection string.
+If `ConnectionStrings__DefaultConnection` is set in the service environment, it
+takes precedence over the JSON configuration. Use an absolute SQLite `DataSource`
+under `/var/lib/ai-pulse/`.
 
 ---
 
@@ -274,7 +268,7 @@ Contributions are welcome. Please follow the project's Git workflow:
 feat: add RSS feed output
 fix: correct decay calculation for old items
 test: add edge cases for UrlClassifier
-chore: update Hangfire dependency
+chore: update a dependency
 ```
 
 Open a PR against `main` and describe what you built and what tests cover it.
