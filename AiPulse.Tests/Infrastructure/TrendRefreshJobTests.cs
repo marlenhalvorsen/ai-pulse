@@ -89,6 +89,38 @@ public class TrendRefreshJobTests
         _repositoryMock.Verify(r => r.UpsertAsync(It.IsAny<IEnumerable<ContentItem>>(), default), Times.Never);
     }
 
+    [Fact]
+    public async Task ExecuteAsync_WhenAnotherInstanceIsRefreshing_WaitsForItToFinish()
+    {
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstFetcher = new Mock<ITrendFetcher>();
+        var secondFetcher = new Mock<ITrendFetcher>();
+        firstFetcher.Setup(fetcher => fetcher.FetchAsync(default)).Returns(async () =>
+        {
+            await releaseFirst.Task;
+            return [];
+        });
+        secondFetcher.Setup(fetcher => fetcher.FetchAsync(default)).ReturnsAsync([]);
+        _repositoryMock.Setup(repo => repo.UpsertAsync(It.IsAny<IEnumerable<ContentItem>>(), default))
+            .Returns(Task.CompletedTask);
+        var firstJob = new TrendRefreshJob([firstFetcher.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance);
+        var secondJob = new TrendRefreshJob([secondFetcher.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance);
+
+        var firstRun = firstJob.ExecuteAsync();
+        var secondRun = secondJob.ExecuteAsync();
+        try
+        {
+            secondFetcher.Verify(fetcher => fetcher.FetchAsync(default), Times.Never);
+        }
+        finally
+        {
+            releaseFirst.TrySetResult();
+            await Task.WhenAll(firstRun, secondRun).WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        secondFetcher.Verify(fetcher => fetcher.FetchAsync(default), Times.Once);
+    }
+
     private static ContentItem MakeItem(string id) =>
         new()
         {

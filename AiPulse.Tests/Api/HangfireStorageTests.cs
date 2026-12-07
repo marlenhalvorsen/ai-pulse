@@ -45,6 +45,27 @@ public class HangfireStorageTests
     }
 
     [Theory]
+    [InlineData("/api/ingest/reddit")]
+    [InlineData("/api/ingest/refresh")]
+    public async Task PostIngest_WithHangfireConfigured_ReturnsNotFound(string path)
+    {
+        var directory = Directory.CreateTempSubdirectory("aipulse-hangfire-");
+        try
+        {
+            using var factory = new ApiFactory(directory.FullName, $"DataSource={Path.Combine(directory.FullName, "hangfire.db")}");
+            using var client = factory.CreateClient();
+
+            var response = await client.PostAsync(path, null);
+
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("DataSource=")]
     [InlineData("DataSource=   ")]
