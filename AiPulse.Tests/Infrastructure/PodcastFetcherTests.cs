@@ -508,15 +508,13 @@ public class PodcastFetcherTests
     [Fact]
     public async Task FetchAsync_WhenHttpFails_ThrowsHttpRequestException()
     {
-        // All feeds fail — first failure propagates (no more feeds to try)
         var sut = CreateFetcher(
             _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
             curatedFeeds: [new CuratedPodcastFeed { ShowName = "Only Feed", RssUrl = "https://feeds.example.com/fail" }]);
 
-        // When all feeds fail, the fetcher should propagate the error (no items to return)
-        var items = await sut.FetchAsync();
+        var act = () => sut.FetchAsync();
 
-        items.Should().BeEmpty("failed feeds are skipped, not propagated");
+        await act.Should().ThrowAsync<HttpRequestException>();
     }
 
     [Fact]

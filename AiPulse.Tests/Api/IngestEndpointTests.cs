@@ -1,16 +1,123 @@
 using System.Net;
+using System.Text.Json;
+using AiPulse.Application.Interfaces;
+using AiPulse.Infrastructure.Fetchers;
+using AiPulse.Domain.Models;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Moq;
 
 namespace AiPulse.Tests.Api;
 
-public class IngestEndpointTests : IClassFixture<IngestEndpointTests.ApiFactory>
+public class IngestEndpointTests
 {
-    public class ApiFactory : WebApplicationFactory<Program>
+    private const string RefreshPath = "/api/ingest/refresh";
+    private const string Secret = "test-ingest-secret";
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("wrong-secret")]
+    public async Task PostRefresh_InvalidSecret_Returns401(string? secret)
+    {
+        using var factory = new ApiFactory(HttpStatusCode.OK, HttpStatusCode.OK);
+        using var client = factory.CreateClient();
+        if (secret is not null)
+            client.DefaultRequestHeaders.Add("X-Ingest-Secret", secret);
+
+        var response = await client.PostAsync(RefreshPath, null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        factory.NewsRequests.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.Forbidden, HttpStatusCode.OK, HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.Forbidden, HttpStatusCode.ServiceUnavailable, HttpStatusCode.BadGateway)]
+    public async Task PostRefresh_ReportsCompletedSourceOutcomes(
+        HttpStatusCode redditStatus, HttpStatusCode newsStatus, HttpStatusCode expectedStatus)
+    {
+        using var factory = new ApiFactory(redditStatus, newsStatus);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Ingest-Secret", Secret);
+
+        var response = await client.PostAsync(RefreshPath, null);
+
+        response.StatusCode.Should().Be(expectedStatus);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var outcomes = body.RootElement.GetProperty("sources").EnumerateArray().ToDictionary(
+            source => source.GetProperty("source").GetString()!,
+            source => source.GetProperty("succeeded").GetBoolean());
+        outcomes.Should().BeEquivalentTo(new Dictionary<string, bool>
+        {
+            ["RedditFetcher"] = redditStatus == HttpStatusCode.OK,
+            ["HackerNewsFetcher"] = newsStatus == HttpStatusCode.OK,
+            ["PodcastFetcher"] = false
+        });
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("example.com");
+    }
+
+    [Fact]
+    public async Task PostRefresh_WhenPersistenceFails_ReportsSourceFailureAndContinues()
+    {
+        using var factory = new ApiFactory(HttpStatusCode.OK, HttpStatusCode.OK)
+        {
+            FailFirstWrite = true
+        };
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Ingest-Secret", Secret);
+
+        var response = await client.PostAsync(RefreshPath, null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("\"source\":\"RedditFetcher\",\"succeeded\":false");
+        body.Should().Contain("\"source\":\"HackerNewsFetcher\",\"succeeded\":true");
+        body.Should().NotContain("private storage detail");
+    }
+
+    [Fact]
+    public async Task PostRefresh_WaitsForIngestionToFinish()
+    {
+        using var factory = new ApiFactory(HttpStatusCode.Forbidden, HttpStatusCode.OK);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Ingest-Secret", Secret);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.BeforeNewsResponse = async token =>
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(token);
+        };
+
+        var request = client.PostAsync(RefreshPath, null);
+        try
+        {
+            var first = await Task.WhenAny(started.Task, request).WaitAsync(TimeSpan.FromSeconds(10));
+            first.Should().BeSameAs(started.Task);
+            request.IsCompleted.Should().BeFalse();
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        (await request).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private sealed class ApiFactory(HttpStatusCode redditStatus, HttpStatusCode newsStatus)
+        : WebApplicationFactory<Program>
     {
         private readonly string _dbName = $"test-ingest-{Guid.NewGuid():N}";
+        private int _newsRequests;
+        private int _writes;
+        public bool FailFirstWrite { get; init; }
+        public int NewsRequests => Volatile.Read(ref _newsRequests);
+        public Func<CancellationToken, Task>? BeforeNewsResponse { get; set; }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -19,44 +126,47 @@ public class IngestEndpointTests : IClassFixture<IngestEndpointTests.ApiFactory>
                 cfg.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["ProductHunt:DeveloperToken"] = "test-token",
-                    ["RedditIngest:Secret"] = "test-secret-abc123",
+                    ["RedditIngest:Secret"] = Secret,
                     ["ConnectionStrings:DefaultConnection"] = $"DataSource={_dbName};Mode=Memory;Cache=Shared"
                 }));
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ITrendFetcher>();
+                services.AddScoped<ITrendFetcher, RedditFetcher>();
+                services.AddScoped<ITrendFetcher, HackerNewsFetcher>();
+                services.AddScoped<ITrendFetcher, PodcastFetcher>();
+
+                var repository = new Mock<IContentRepository>();
+                repository.Setup(repo => repo.UpsertAsync(It.IsAny<IEnumerable<ContentItem>>(), It.IsAny<CancellationToken>()))
+                    .Returns(() => FailFirstWrite && Interlocked.Increment(ref _writes) == 1
+                        ? Task.FromException(new InvalidOperationException("private storage detail"))
+                        : Task.CompletedTask);
+                services.RemoveAll<IContentRepository>();
+                services.AddSingleton(repository.Object);
+
+                services.AddHttpClient("Reddit").ConfigurePrimaryHttpMessageHandler(
+                    () => new TestHandler((_, _) => Task.FromResult(Response(redditStatus, "{}"))));
+                services.AddHttpClient("HackerNews").ConfigurePrimaryHttpMessageHandler(
+                    () => new TestHandler(async (_, token) =>
+                    {
+                        Interlocked.Increment(ref _newsRequests);
+                        if (BeforeNewsResponse is not null)
+                            await BeforeNewsResponse(token);
+                        return Response(newsStatus, "[]");
+                    }));
+                services.AddHttpClient("Podcasts").ConfigurePrimaryHttpMessageHandler(
+                    () => new TestHandler((_, _) => Task.FromResult(Response(HttpStatusCode.ServiceUnavailable, ""))));
+            });
         }
+
+        private static HttpResponseMessage Response(HttpStatusCode status, string body) =>
+            new(status) { Content = new StringContent(body) };
     }
 
-    private readonly ApiFactory _factory;
-    public IngestEndpointTests(ApiFactory factory) => _factory = factory;
-
-    [Fact]
-    public async Task PostIngestReddit_NoSecret_Returns401()
+    private sealed class TestHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
+        : HttpMessageHandler
     {
-        var client = _factory.CreateClient();
-
-        var response = await client.PostAsync("/api/ingest/reddit", null);
-
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [Fact]
-    public async Task PostIngestReddit_WrongSecret_Returns401()
-    {
-        var client = _factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Ingest-Secret", "wrong-secret");
-
-        var response = await client.PostAsync("/api/ingest/reddit", null);
-
-        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    [Fact]
-    public async Task PostIngestReddit_CorrectSecret_Returns202()
-    {
-        var client = _factory.CreateClient();
-        client.DefaultRequestHeaders.Add("X-Ingest-Secret", "test-secret-abc123");
-
-        var response = await client.PostAsync("/api/ingest/reddit", null);
-
-        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            send(request, token);
     }
 }

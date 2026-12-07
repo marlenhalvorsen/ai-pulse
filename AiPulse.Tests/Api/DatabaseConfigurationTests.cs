@@ -8,9 +8,7 @@ public class DatabaseConfigurationTests
 {
     [Theory]
     [InlineData("Production", "DefaultConnection", "/var/lib/ai-pulse/aipulse.db")]
-    [InlineData("Production", "HangfireConnection", "/var/lib/ai-pulse/hangfire.db")]
     [InlineData("Development", "DefaultConnection", "aipulse.db")]
-    [InlineData("Development", "HangfireConnection", "hangfire.db")]
     public void ConnectionStrings_UseEnvironmentSpecificStorage(
         string environment, string connectionName, string expectedPath)
     {

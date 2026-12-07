@@ -58,6 +58,16 @@ public class ProductHuntFetcherTests
     }
 
     [Fact]
+    public async Task FetchAsync_WhenGraphQlReturnsErrorsWithoutPosts_Throws()
+    {
+        var sut = CreateFetcher(_ => OkJson("""{ "errors": [{ "message": "Unauthorized" }] }"""));
+
+        var act = () => sut.FetchAsync();
+
+        await act.Should().ThrowAsync<HttpRequestException>();
+    }
+
+    [Fact]
     public async Task FetchAsync_ParsesPostFields()
     {
         var sut = CreateFetcher(_ => OkJson(SinglePostResponse));
