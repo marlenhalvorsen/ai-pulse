@@ -39,8 +39,7 @@ public class HangfireStorageTests
         }
         finally
         {
-            // Only remove this test's newly created, isolated databases.
-            directory.Delete(recursive: true);
+            await DeleteDatabaseDirectoryAsync(directory);
         }
     }
 
@@ -61,7 +60,7 @@ public class HangfireStorageTests
         }
         finally
         {
-            directory.Delete(recursive: true);
+            await DeleteDatabaseDirectoryAsync(directory);
         }
     }
 
@@ -69,7 +68,7 @@ public class HangfireStorageTests
     [InlineData("")]
     [InlineData("DataSource=")]
     [InlineData("DataSource=   ")]
-    public void Startup_EmptyHangfireFilename_FailsWithClearConfigurationError(string connectionString)
+    public async Task Startup_EmptyHangfireFilename_FailsWithClearConfigurationError(string connectionString)
     {
         var directory = Directory.CreateTempSubdirectory("aipulse-hangfire-");
         try
@@ -82,7 +81,24 @@ public class HangfireStorageTests
         }
         finally
         {
-            directory.Delete(recursive: true);
+            await DeleteDatabaseDirectoryAsync(directory);
+        }
+    }
+
+    private static async Task DeleteDatabaseDirectoryAsync(DirectoryInfo directory)
+    {
+        // On Windows a Hangfire SQLite handle can briefly outlive host shutdown.
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                directory.Delete(recursive: true);
+                return;
+            }
+            catch (IOException) when (attempt < 20)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50));
+            }
         }
     }
 

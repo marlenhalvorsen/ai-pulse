@@ -8,9 +8,12 @@ using Moq;
 
 namespace AiPulse.Tests.Infrastructure;
 
-public class TrendRefreshJobTests
+public class TrendRefreshJobTests : IDisposable
 {
     private readonly Mock<IContentRepository> _repositoryMock = new();
+    private readonly TrendRefreshGate _gate = new();
+
+    public void Dispose() => _gate.Dispose();
 
     [Fact]
     public async Task ExecuteAsync_CallsEveryFetcher()
@@ -22,7 +25,7 @@ public class TrendRefreshJobTests
         _repositoryMock.Setup(r => r.UpsertAsync(It.IsAny<IEnumerable<ContentItem>>(), default))
             .Returns(Task.CompletedTask);
 
-        var job = new TrendRefreshJob([fetcher1.Object, fetcher2.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance);
+        var job = new TrendRefreshJob([fetcher1.Object, fetcher2.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance, _gate);
 
         await job.ExecuteAsync();
 
@@ -47,7 +50,7 @@ public class TrendRefreshJobTests
             .Callback<IEnumerable<ContentItem>, CancellationToken>((items, _) => upserted.AddRange(items))
             .Returns(Task.CompletedTask);
 
-        var job = new TrendRefreshJob([fetcher1.Object, fetcher2.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance);
+        var job = new TrendRefreshJob([fetcher1.Object, fetcher2.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance, _gate);
 
         await job.ExecuteAsync();
 
@@ -71,7 +74,7 @@ public class TrendRefreshJobTests
             .Callback<IEnumerable<ContentItem>, CancellationToken>((items, _) => upserted.AddRange(items))
             .Returns(Task.CompletedTask);
 
-        var job = new TrendRefreshJob([failingFetcher.Object, workingFetcher.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance);
+        var job = new TrendRefreshJob([failingFetcher.Object, workingFetcher.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance, _gate);
 
         await job.ExecuteAsync();
 
@@ -82,7 +85,7 @@ public class TrendRefreshJobTests
     [Fact]
     public async Task ExecuteAsync_WhenNoFetchers_DoesNotCallRepository()
     {
-        var job = new TrendRefreshJob([], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance);
+        var job = new TrendRefreshJob([], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance, _gate);
 
         await job.ExecuteAsync();
 
@@ -103,8 +106,8 @@ public class TrendRefreshJobTests
         secondFetcher.Setup(fetcher => fetcher.FetchAsync(default)).ReturnsAsync([]);
         _repositoryMock.Setup(repo => repo.UpsertAsync(It.IsAny<IEnumerable<ContentItem>>(), default))
             .Returns(Task.CompletedTask);
-        var firstJob = new TrendRefreshJob([firstFetcher.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance);
-        var secondJob = new TrendRefreshJob([secondFetcher.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance);
+        var firstJob = new TrendRefreshJob([firstFetcher.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance, _gate);
+        var secondJob = new TrendRefreshJob([secondFetcher.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance, _gate);
 
         var firstRun = firstJob.ExecuteAsync();
         var secondRun = secondJob.ExecuteAsync();
