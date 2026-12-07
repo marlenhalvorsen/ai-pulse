@@ -76,7 +76,6 @@ jobs:
                 print(f'permissions: {stat.filemode(info.st_mode)} ({stat.S_IMODE(info.st_mode):04o})')
 
             print('\nDatabase existence (no contents read)')
-            for name in ('aipulse.db', 'hangfire.db'):
-                path = '/var/lib/ai-pulse/' + name
-                print(name + ': ' + ('yes' if os.path.exists(path) else 'no'))
+            path = '/var/lib/ai-pulse/aipulse.db'
+            print('aipulse.db: ' + ('yes' if os.path.exists(path) else 'no'))
             PY

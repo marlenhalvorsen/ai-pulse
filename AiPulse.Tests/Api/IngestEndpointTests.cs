@@ -18,6 +18,10 @@ public class IngestEndpointTests
     private const string RefreshPath = "/api/ingest/refresh";
     private const string Secret = "test-ingest-secret";
 
+    private const string RedditListing = """
+        {"data":{"children":[{"data":{"id":"a","title":"AI news","permalink":"/r/artificial/comments/a/news"}}]}}
+        """;
+
     [Theory]
     [InlineData(null)]
     [InlineData("wrong-secret")]
@@ -62,11 +66,29 @@ public class IngestEndpointTests
     }
 
     [Fact]
+    public async Task PostRefresh_WhenRedditTimesOut_ReturnsSuccessForHackerNews()
+    {
+        using var factory = new ApiFactory(HttpStatusCode.OK, HttpStatusCode.OK)
+        {
+            StallReddit = true
+        };
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Ingest-Secret", Secret);
+
+        var response = await client.PostAsync(RefreshPath, null).WaitAsync(TimeSpan.FromSeconds(10));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("\"source\":\"RedditFetcher\",\"succeeded\":false");
+        body.Should().Contain("\"source\":\"HackerNewsFetcher\",\"succeeded\":true");
+    }
+
+    [Fact]
     public async Task PostRefresh_WhenPersistenceFails_ReportsSourceFailureAndContinues()
     {
         using var factory = new ApiFactory(HttpStatusCode.OK, HttpStatusCode.OK)
         {
-            FailFirstWrite = true
+            FailRedditWrite = true
         };
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Ingest-Secret", Secret);
@@ -114,8 +136,8 @@ public class IngestEndpointTests
     {
         private readonly string _dbName = $"test-ingest-{Guid.NewGuid():N}";
         private int _newsRequests;
-        private int _writes;
-        public bool FailFirstWrite { get; init; }
+        public bool FailRedditWrite { get; init; }
+        public bool StallReddit { get; init; }
         public int NewsRequests => Volatile.Read(ref _newsRequests);
         public Func<CancellationToken, Task>? BeforeNewsResponse { get; set; }
 
@@ -127,6 +149,7 @@ public class IngestEndpointTests
                 {
                     ["ProductHunt:DeveloperToken"] = "test-token",
                     ["RedditIngest:Secret"] = Secret,
+                    ["TrendRefresh:SourceTimeout"] = StallReddit ? "00:00:02" : "00:01:00",
                     ["ConnectionStrings:DefaultConnection"] = $"DataSource={_dbName};Mode=Memory;Cache=Shared"
                 }));
             builder.ConfigureServices(services =>
@@ -138,14 +161,19 @@ public class IngestEndpointTests
 
                 var repository = new Mock<IContentRepository>();
                 repository.Setup(repo => repo.UpsertAsync(It.IsAny<IEnumerable<ContentItem>>(), It.IsAny<CancellationToken>()))
-                    .Returns(() => FailFirstWrite && Interlocked.Increment(ref _writes) == 1
+                    .Returns((IEnumerable<ContentItem> items, CancellationToken _) => FailRedditWrite && items.Any()
                         ? Task.FromException(new InvalidOperationException("private storage detail"))
                         : Task.CompletedTask);
                 services.RemoveAll<IContentRepository>();
                 services.AddSingleton(repository.Object);
 
                 services.AddHttpClient("Reddit").ConfigurePrimaryHttpMessageHandler(
-                    () => new TestHandler((_, _) => Task.FromResult(Response(redditStatus, "{}"))));
+                    () => new TestHandler(async (_, token) =>
+                    {
+                        if (StallReddit)
+                            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                        return Response(redditStatus, RedditListing);
+                    }));
                 services.AddHttpClient("HackerNews").ConfigurePrimaryHttpMessageHandler(
                     () => new TestHandler(async (_, token) =>
                     {

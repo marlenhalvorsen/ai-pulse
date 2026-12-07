@@ -48,11 +48,12 @@ public class ProductHuntFetcher : ITrendFetcher
 
         var json = await response.Content.ReadAsStringAsync(cancellationToken);
         var result = JsonSerializer.Deserialize<PhResponse>(json, JsonOptions);
+        var edges = result?.Data?.Posts?.Edges
+            ?? throw new HttpRequestException("Product Hunt returned no posts data.");
 
-        return result?.Data?.Posts?.Edges?
+        return edges
             .Where(e => e.Node is not null)
-            .Select(e => MapToContentItem(e.Node!))
-            ?? [];
+            .Select(e => MapToContentItem(e.Node!));
     }
 
     private static ContentItem MapToContentItem(PhPost post) => new()

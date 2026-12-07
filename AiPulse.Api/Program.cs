@@ -1,34 +1,18 @@
 using System.Threading.RateLimiting;
-using Hangfire.Storage.SQLite;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.Data.Sqlite;
 using AiPulse.Api.Api;
 using AiPulse.Api.Middleware;
 using AiPulse.Application.Interfaces;
 using AiPulse.Application.UseCases;
 using AiPulse.Infrastructure;
 using AiPulse.Infrastructure.Fetchers;
-using AiPulse.Infrastructure.Jobs;
 using AiPulse.Infrastructure.Persistence;
-using Hangfire;
-using Hangfire.InMemory;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddScoped<GetTrendingItemsQuery>();
 builder.Services.AddScoped<GetSourceItemsQuery>();
-
-builder.Services.AddHangfire(config =>
-{
-    var hangfireConnection = builder.Configuration.GetConnectionString("HangfireConnection");
-    var databasePath = new SqliteConnectionStringBuilder(hangfireConnection).DataSource;
-    if (string.IsNullOrWhiteSpace(databasePath))
-        throw new InvalidOperationException("HangfireConnection must specify a non-empty SQLite DataSource filename.");
-
-    config.UseSQLiteStorage(databasePath);
-});
-builder.Services.AddHangfireServer();
 
 var allowedOrigins = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>() ?? [];
 
@@ -77,17 +61,6 @@ app.UseRateLimiter();
 
 app.MapTrendingEndpoints();
 app.MapIngestEndpoints();
-
-app.Services.GetRequiredService<IRecurringJobManager>().AddOrUpdate<TrendRefreshJob>(
-    "trend-refresh",
-    job => job.ExecuteAsync(CancellationToken.None),
-    app.Configuration["Hangfire:TrendRefreshCron"]!);
-
-_ = Task.Run(async () =>
-{
-    using var scope = app.Services.CreateScope();
-    await scope.ServiceProvider.GetRequiredService<TrendRefreshJob>().ExecuteAsync();
-});
 
 app.Run();
 

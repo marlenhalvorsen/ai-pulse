@@ -88,7 +88,13 @@ public static class DependencyInjection
             client.DefaultRequestHeaders.UserAgent.ParseAdd(settings.UserAgent);
         });
 
-        services.AddScoped<TrendRefreshJob>();
+        services.AddOptions<TrendRefreshSettings>()
+            .Bind(configuration.GetSection("TrendRefresh"))
+            .Validate(settings => settings.SourceTimeout > TimeSpan.Zero &&
+                                  settings.SourceTimeout.TotalMilliseconds <= uint.MaxValue - 1,
+                "TrendRefresh:SourceTimeout must be a positive cancellation timeout.")
+            .ValidateOnStart();
+        services.AddScoped<ITrendRefreshJob, TrendRefreshJob>();
 
         return services;
     }

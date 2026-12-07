@@ -1,4 +1,5 @@
 using AiPulse.Application.Interfaces;
+using AiPulse.Domain.Models;
 using Microsoft.EntityFrameworkCore;
 
 namespace AiPulse.Infrastructure.Persistence;
@@ -18,7 +19,16 @@ public class PodcastDescriptionCleanup
 
     public async Task RunAsync(CancellationToken cancellationToken = default)
     {
-        var items = await _podcastFetcher.FetchAsync(cancellationToken);
+        IEnumerable<ContentItem> items;
+        try
+        {
+            items = await _podcastFetcher.FetchAsync(cancellationToken);
+        }
+        catch (HttpRequestException)
+        {
+            // Keep the existing cache when the configured feeds are unavailable.
+            return;
+        }
 
         if(!items.Any())
             return;

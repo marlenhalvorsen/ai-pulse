@@ -1,37 +1,57 @@
+using AiPulse.Application.DTOs;
 using AiPulse.Application.Interfaces;
+using AiPulse.Infrastructure.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace AiPulse.Infrastructure.Jobs;
 
-public class TrendRefreshJob
+public class TrendRefreshJob(
+    IEnumerable<ITrendFetcher> fetchers,
+    IServiceScopeFactory scopeFactory,
+    IOptions<TrendRefreshSettings> settings,
+    ILogger<TrendRefreshJob> logger) : ITrendRefreshJob
 {
-    private readonly IEnumerable<ITrendFetcher> _fetchers;
-    private readonly IContentRepository _repository;
-    private readonly ILogger<TrendRefreshJob> _logger;
-
-    public TrendRefreshJob(
-        IEnumerable<ITrendFetcher> fetchers,
-        IContentRepository repository,
-        ILogger<TrendRefreshJob> logger)
+    public async Task<TrendRefreshResult> ExecuteAsync(CancellationToken cancellationToken = default)
     {
-        _fetchers = fetchers;
-        _repository = repository;
-        _logger = logger;
+        using var writeGate = new SemaphoreSlim(1);
+        var outcomes = await Task.WhenAll(fetchers.Select(
+            fetcher => RefreshSourceAsync(fetcher, writeGate, cancellationToken)));
+        return new TrendRefreshResult(outcomes);
     }
 
-    public async Task ExecuteAsync(CancellationToken cancellationToken = default)
+    private async Task<SourceRefreshResult> RefreshSourceAsync(
+        ITrendFetcher fetcher, SemaphoreSlim writeGate, CancellationToken cancellationToken)
     {
-        foreach (var fetcher in _fetchers)
+        cancellationToken.ThrowIfCancellationRequested();
+        var source = fetcher.GetType().Name;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(settings.Value.SourceTimeout);
+
+        try
         {
+            var items = await fetcher.FetchAsync(deadline.Token);
+
+            await writeGate.WaitAsync(deadline.Token);
             try
             {
-                var items = await fetcher.FetchAsync(cancellationToken);
-                await _repository.UpsertAsync(items, cancellationToken);
+                // A failed EF Core context must not carry changes into the next source.
+                await using var scope = scopeFactory.CreateAsyncScope();
+                var repository = scope.ServiceProvider.GetRequiredService<IContentRepository>();
+                await repository.UpsertAsync(items, deadline.Token);
             }
-            catch (Exception ex)
+            finally
             {
-                _logger.LogError(ex, "Fetcher {Fetcher} failed during trend refresh", fetcher.GetType().Name);
+                writeGate.Release();
             }
+
+            return new(source, Succeeded: true);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError("Trend refresh failed for {Source} ({ErrorType})", source, ex.GetType().Name);
+            return new(source, Succeeded: false);
         }
     }
 }

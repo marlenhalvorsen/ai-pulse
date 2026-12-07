@@ -1,0 +1,27 @@
+name: Daily trend refresh
+
+on:
+  schedule:
+    - cron: '0 6 * * *'  # 06:00 UTC daily
+  workflow_dispatch:
+
+concurrency:
+  group: trend-refresh
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+
+    steps:
+      - name: Refresh trend sources
+        env:
+          INGEST_SECRET: ${{ secrets.REDDIT_INGEST_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --connect-timeout 15 --max-time 110 \
+            -X POST https://api.marlenhalvorsen.dev/api/ingest/refresh \
+            -H "X-Ingest-Secret: ${INGEST_SECRET}"

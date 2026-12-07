@@ -32,6 +32,7 @@ public class PodcastFetcher : ITrendFetcher
 
         var client = _httpClientFactory.CreateClient("Podcasts");
         var items = new List<ContentItem>();
+        var successfulFeeds = 0;
 
         foreach (var feed in _settings.CuratedFeeds)
         {
@@ -41,6 +42,7 @@ public class PodcastFetcher : ITrendFetcher
             {
                 var episodes = await FetchEpisodesAsync(client, feed.ShowName, feed.RssUrl, cancellationToken);
                 items.AddRange(episodes);
+                successfulFeeds++;
             }
             catch (HttpRequestException ex)
             {
@@ -48,6 +50,9 @@ public class PodcastFetcher : ITrendFetcher
                     feed.ShowName, feed.RssUrl, ex.StatusCode);
             }
         }
+
+        if (_settings.CuratedFeeds.Length > 0 && successfulFeeds == 0)
+            throw new HttpRequestException("All configured podcast feeds failed.");
 
         return items;
     }
