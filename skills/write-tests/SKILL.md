@@ -29,7 +29,7 @@ Test framework: xUnit + Moq + FluentAssertions + bUnit (Blazor)
 ```
 test: add failing tests for {feature}
 
-Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>
+AI-Assisted-By: {actual agent name}
 ```
 
 ## Stop condition

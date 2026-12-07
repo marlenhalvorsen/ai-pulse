@@ -5,7 +5,7 @@
 
 > **Live at [marlenhalvorsen.dev](https://marlenhalvorsen.dev)**
 
-> ⚠️ **Under active development.** This project is being built in public using Claude Code. Expect breaking changes.
+> ⚠️ **Under active development.** This project is being built in public with Claude Code and OpenAI Codex. Expect breaking changes.
 
 > **What the AI world is talking about right now.**
 
@@ -21,8 +21,7 @@ governing Claude Code's behaviour, defined the MoSCoW priorities, built the skil
 pipeline (write-tests → implement → review → pr → docs), and reviewed every PR
 before merge.
 
-See [CLAUDE.md](CLAUDE.md) for the architectural contract I wrote governing
-Claude Code's behaviour.
+See [AGENTS.md](AGENTS.md) for the shared development instructions.
 
 ---
 ### AI-Assisted Development
@@ -68,12 +67,12 @@ Every feature follows the same disciplined pipeline — no exceptions.
 
 | Document | Purpose |
 |---|---|
-| [`CLAUDE.md`](CLAUDE.md) | Architecture decisions, engineering rules, and non-negotiable constraints — the contract between human architect and AI engineer |
+| [`AGENTS.md`](AGENTS.md) | Shared engineering rules, workflow, and security constraints. Claude Code loads them through [`CLAUDE.md`](CLAUDE.md). |
 | [`SPEC.md`](SPEC.md) | Full technical specification: stack, layer map, API contract, MoSCoW priorities, hosting architecture |
 
-`CLAUDE.md` is not a style guide. It is an architectural contract: strict TDD rules, SOLID/DRY enforcement, layer boundaries, git workflow, and security constraints. Claude Code reads it at the start of every session and cannot deviate from it.
+Both agents follow the same TDD rules, SOLID and DRY principles, layer boundaries, Git workflow, and security constraints.
 
-### TDD pipeline via specialized Claude skills
+### TDD pipeline via shared skills
 
 Each feature moves through a fixed sequence of focused, single-purpose skills:
 
@@ -86,7 +85,7 @@ Each feature moves through a fixed sequence of focused, single-purpose skills:
     └── /docs           → updates README.md and SPEC.md to reflect the merged feature
 ```
 
-No production code is written before a failing test exists. The pipeline enforces this — Claude Code cannot skip steps. A human reviews and approves every PR before it merges to `main`.
+No production code is written before a failing test exists. The pipeline enforces the same sequence for both agents. A human reviews and approves every PR before it merges to `main`.
 
 ### How this prevents breaking changes
 
@@ -176,11 +175,8 @@ Production deployments are managed through GitHub Actions, with `main` as the pr
 | `deploy-api.yml` | Push to `main` | Publishes and stages the API, installs the systemd storage drop-in, swaps the release, and checks service state |
 | `deploy.yml` | Push to `main` | Publishes the Blazor client, checks the static output, and deploys it to Cloudflare Pages with Wrangler |
 | `diagnose-api.yml` | Manual | Reports API service state, redacted journal diagnostics, and SQLite directory metadata and database-file existence |
-| `ingest-reddit.yml` | Daily at 06:00 UTC or manual | Calls the secret-gated `POST /api/ingest/reddit` endpoint to start a background refresh of all registered sources |
 
-A successful ingest request confirms that the background refresh was accepted; it
-does not confirm successful ingestion from Reddit. The API deployment checks
-systemd service state, not HTTP availability or end-to-end ingestion.
+Hangfire schedules ingestion every six hours, and the API also triggers a refresh on startup. A shared gate runs one refresh at a time in each API host. The API deployment checks systemd service state. To verify ingestion after a deployment, check the refresh logs and read API.
 
 ### Repository secrets
 
@@ -191,7 +187,6 @@ systemd service state, not HTTP availability or end-to-end ingestion.
 | `ORACLE_SSH_KEY` | `deploy-api.yml`, `diagnose-api.yml` | Private key (PEM) |
 | `CLOUDFLARE_API_TOKEN` | `deploy.yml` | Pages edit permissions |
 | `CLOUDFLARE_ACCOUNT_ID` | `deploy.yml` | Cloudflare account ID |
-| `REDDIT_INGEST_SECRET` | `ingest-reddit.yml` | Shared secret for `/api/ingest/reddit` |
 
 Set `ProductHunt__DeveloperToken` in the API service environment on the VM. The API validates it at startup.
 
@@ -217,7 +212,6 @@ Restart=always
 RestartSec=10
 Environment=ASPNETCORE_ENVIRONMENT=Production
 Environment=ASPNETCORE_URLS=http://localhost:5000
-Environment=RedditIngest__Secret=<your-secret>
 Environment=ProductHunt__DeveloperToken=<your-producthunt-token>
 StateDirectory=ai-pulse
 StateDirectoryMode=0750

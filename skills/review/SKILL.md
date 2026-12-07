@@ -8,12 +8,12 @@ description: Self-review diff before PR. Step 3 of pipeline.
 ## Checklist
 - [ ] `dotnet build` — zero warnings
 - [ ] `dotnet test` — zero failures
-- [ ] No layer violations (see CLAUDE.md)
+- [ ] No layer violations (see AGENTS.md)
 - [ ] No hardcoded values, secrets, or API keys
 - [ ] No .db or appsettings.Development.json committed
 - [ ] No Console.WriteLine or commented-out code
 - [ ] All new production code has tests
-- [ ] Semantic commits + Co-Authored-By on all commits
+- [ ] Semantic commits with accurate agent attribution on all assisted commits
 
 ## If issues found
 Fix → re-run build + tests → re-run checklist from top.
@@ -21,7 +21,7 @@ Fix → re-run build + tests → re-run checklist from top.
 ```
 fix: {description}
 
-Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>
+AI-Assisted-By: {actual agent name}
 ```
 
 ## Stop

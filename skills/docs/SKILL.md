@@ -89,17 +89,17 @@ Stage only the documentation files:
 git add README.md SPEC.md
 git commit -m "docs: update README and SPEC for {feature-name}
 
-Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>"
+AI-Assisted-By: {actual agent name}"
 ```
 
-Push directly to the current branch if on a feature branch, or to `main` if it is a standalone docs update.
+Push the topic branch and open a PR for standalone docs updates.
 
 ---
 
 ## Hard rules
 
 - Never rewrite sections unrelated to the merged feature
-- Never add speculative or future-tense content — only document what is already shipped
+- Never add speculative or future-tense content — document the code on the current branch and reserve completion markers for merged work
 - Never mark a Must Have item as complete unless the PR was actually merged
 - Always verify the current state of the code before updating docs — read the relevant files first
 - Keep the same tone and formatting style as the existing document
