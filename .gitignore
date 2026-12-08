@@ -16,11 +16,7 @@ appsettings.Local.json
 *.db-shm
 *.db-wal
 
-# Claude — local config, secrets, cache
+# Local agent config and skill junctions. See scripts/setup-skills.ps1.
 .claude/
-# skills/ at repo root is git-tracked; .claude/skills is a junction pointing here
-# so Claude Code discovers skills at its expected path without duplicating files.
-
-#Local 
 .agents/
 TestResults/
