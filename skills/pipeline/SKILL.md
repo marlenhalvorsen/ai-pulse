@@ -24,7 +24,7 @@ Example:
 ```
 git checkout main
 git pull origin main
-git checkout -b feature/{kebab-case-feature-name}
+git checkout -b {requested-branch-or-feature/kebab-case-name}
 ```
 Never start work on main. Never branch from another feature branch.
 

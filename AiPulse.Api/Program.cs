@@ -76,7 +76,6 @@ app.UseRouting();
 app.UseRateLimiter();
 
 app.MapTrendingEndpoints();
-app.MapIngestEndpoints();
 
 app.Services.GetRequiredService<IRecurringJobManager>().AddOrUpdate<TrendRefreshJob>(
     "trend-refresh",
@@ -85,8 +84,15 @@ app.Services.GetRequiredService<IRecurringJobManager>().AddOrUpdate<TrendRefresh
 
 _ = Task.Run(async () =>
 {
-    using var scope = app.Services.CreateScope();
-    await scope.ServiceProvider.GetRequiredService<TrendRefreshJob>().ExecuteAsync();
+    try
+    {
+        using var scope = app.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<TrendRefreshJob>().ExecuteAsync();
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "Startup trend refresh failed.");
+    }
 });
 
 app.Run();

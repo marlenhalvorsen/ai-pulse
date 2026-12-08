@@ -5,7 +5,7 @@
 
 > **Live at [marlenhalvorsen.dev](https://marlenhalvorsen.dev)**
 
-> ⚠️ **Under active development.** This project is being built in public using Claude Code. Expect breaking changes.
+> ⚠️ **Under active development.** This project is being built in public with Claude Code and OpenAI Codex. Expect breaking changes.
 
 > **What the AI world is talking about right now.**
 
@@ -21,8 +21,7 @@ governing Claude Code's behaviour, defined the MoSCoW priorities, built the skil
 pipeline (write-tests → implement → review → pr → docs), and reviewed every PR
 before merge.
 
-See [CLAUDE.md](CLAUDE.md) for the architectural contract I wrote governing
-Claude Code's behaviour.
+See [AGENTS.md](AGENTS.md) for the shared development instructions.
 
 ---
 ### AI-Assisted Development
@@ -54,9 +53,9 @@ prompt — was the most important thing I did.
 
 The AI world moves fast. New papers, tools, videos, and debates emerge daily — scattered across HackerNews, YouTube, Spotify, and dozens of newsletters. There is no single place that shows you what the AI community is *actually* talking about right now, ranked by real momentum rather than all-time popularity. **Trending means trending this week** — not what has the most lifetime views.
 
-AI Pulse is that place. A free, read-only platform that surfaces what the AI community is discussing across podcasts, videos, articles, newsletters, and discussions — ranked by real social momentum. No login. No tracking. No algorithms.
+AI Pulse is a free, read-only platform for discovering AI discussions, articles, tools, repositories, and podcast episodes. Everyone sees the same ranking for a given feed and time window. The site has no login or behavioral tracking.
 
-It is also an experiment in agentic coding — where Claude Code writes the code, and I stay at the wheel. I define the architecture, review every pull request, and decide what gets merged. Claude Code implements. Built in public. Human in the loop.
+It is also an experiment in agentic coding. Claude Code and OpenAI Codex implement changes. I define the architecture, review every pull request, and decide what gets merged.
 
 ---
 
@@ -68,12 +67,12 @@ Every feature follows the same disciplined pipeline — no exceptions.
 
 | Document | Purpose |
 |---|---|
-| [`CLAUDE.md`](CLAUDE.md) | Architecture decisions, engineering rules, and non-negotiable constraints — the contract between human architect and AI engineer |
+| [`AGENTS.md`](AGENTS.md) | Shared engineering rules, workflow, and security constraints. Claude Code loads them through [`CLAUDE.md`](CLAUDE.md). |
 | [`SPEC.md`](SPEC.md) | Full technical specification: stack, layer map, API contract, MoSCoW priorities, hosting architecture |
 
-`CLAUDE.md` is not a style guide. It is an architectural contract: strict TDD rules, SOLID/DRY enforcement, layer boundaries, git workflow, and security constraints. Claude Code reads it at the start of every session and cannot deviate from it.
+Both agents follow the same TDD rules, SOLID and DRY principles, layer boundaries, Git workflow, and security constraints.
 
-### TDD pipeline via specialized Claude skills
+### TDD pipeline via shared skills
 
 Each feature moves through a fixed sequence of focused, single-purpose skills:
 
@@ -86,7 +85,7 @@ Each feature moves through a fixed sequence of focused, single-purpose skills:
     └── /docs           → updates README.md and SPEC.md to reflect the merged feature
 ```
 
-No production code is written before a failing test exists. The pipeline enforces this — Claude Code cannot skip steps. A human reviews and approves every PR before it merges to `main`.
+No production code is written before a failing test exists. The pipeline enforces the same sequence for both agents. A human reviews and approves every PR before it merges to `main`.
 
 ### How this prevents breaking changes
 
@@ -97,16 +96,16 @@ No production code is written before a failing test exists. The pipeline enforce
 | One feature = one branch = one PR | Unreviewed changes reaching `main` |
 | Human PR review | Anything the automated checks miss |
 
-Every merged PR has passing tests, passes CI, respects the architecture, and was reviewed by a human.
+Passing tests, CI checks, architectural review, and human approval are required by the development workflow.
 
 ---
 
 ## How It Works
 
-1. AI Pulse fetches posts from HackerNews and other sources on a regular schedule
-2. Each post that links to external content is classified by type — video, podcast, article, newsletter, research paper, or discussion
-3. A trend score is calculated based on upvotes, comments, and recency — items older than 7 days decay to zero
-4. The frontend displays results in rows by content type, highest trending first
+1. Hangfire refreshes six registered sources every six hours, and the API also refreshes on startup. The sources are Reddit, Hacker News, Product Hunt, DEV.to, GitHub Trending, and curated podcast RSS feeds. Reddit ingestion has a known production failure.
+2. Each fetcher selects and labels its own content. Hacker News and GitHub Trending use AI keywords, DEV.to uses tags, and Product Hunt queries vote-ranked posts since midnight UTC.
+3. The API defaults to a seven-day window and also supports a 24-hour window. Its shared score weights votes or equivalent reactions at 0.6, comments at 0.3, and a recency bonus that declines over seven days from 0.1 to zero. Items at least seven days old score zero.
+4. The home page shows source rows in a fixed order. The API ranks candidates by score before applying limits, and source pages rank their results by score. The sidebar hides Reddit.
 
 ---
 
@@ -118,7 +117,7 @@ Every merged PR has passing tests, passes CI, respects the architecture, and was
 | Frontend | Blazor WASM (`AiPulse.Client`) |
 | Database | SQLite via Entity Framework Core |
 | Background Jobs | Hangfire (SQLite storage) |
-| Testing | xUnit + Moq + FluentAssertions |
+| Testing | xUnit + Moq + FluentAssertions + bUnit + NetArchTest |
 | API hosting | Oracle Cloud free-tier VM + Cloudflare Tunnel |
 | Frontend hosting | Cloudflare Pages |
 
@@ -131,12 +130,15 @@ Every merged PR has passing tests, passes CI, respects the architecture, and was
 git clone git@github.com:marlenhalvorsen/ai-pulse.git
 cd ai-pulse
 
-# Run the API (http://localhost:5293)
-dotnet run --project AiPulse.Api
+# Set ProductHunt__DeveloperToken in your shell or supply ProductHunt:DeveloperToken
+# in the ignored AiPulse.Api/appsettings.Development.json before starting the API.
+dotnet run --project AiPulse.Api --launch-profile http
 
 # Run tests
 dotnet test
 ```
+
+The API runs at `http://localhost:5293`. For a local frontend, set `ApiBaseUrl` to `http://localhost:5293` in `AiPulse.Client/wwwroot/appsettings.Development.json` and run `dotnet run --project AiPulse.Client --launch-profile http`. The client runs at `http://localhost:5243`. Its checked-in configuration points to the production API.
 
 Requirements: [.NET 8 SDK](https://dotnet.microsoft.com/download)
 
@@ -161,11 +163,11 @@ Browser → Cloudflare Pages (static WASM files)
                                                SQLite + Hangfire
 ```
 
-The Blazor WASM client is served as static files from Cloudflare Pages. All API calls are routed through a Cloudflare Tunnel to `AiPulse.Api` on an Oracle Cloud free-tier VM — no inbound ports are open on the VM.
+Cloudflare Pages serves the Blazor WASM client. The public API routes through Cloudflare Tunnel to the loopback-bound service on the Oracle Cloud VM. The API deployment workflow also requires SSH access to the VM.
 
 The frontend workflow publishes with `dotnet publish AiPulse.Client -c Release -o publish` and deploys `publish/wwwroot` to the existing `ai-pulse` Cloudflare Pages project using Wrangler.
 
-Production deployments are managed through GitHub Actions, with `main` as the production branch. Automatic deployments through Cloudflare's native Git integration are disabled.
+Production deployments are managed through GitHub Actions, with `main` as the production branch. Cloudflare Pages deployment in this repository uses Wrangler.
 
 ### GitHub Actions workflows
 
@@ -176,11 +178,8 @@ Production deployments are managed through GitHub Actions, with `main` as the pr
 | `deploy-api.yml` | Push to `main` | Publishes and stages the API, installs the systemd storage drop-in, swaps the release, and checks service state |
 | `deploy.yml` | Push to `main` | Publishes the Blazor client, checks the static output, and deploys it to Cloudflare Pages with Wrangler |
 | `diagnose-api.yml` | Manual | Reports API service state, redacted journal diagnostics, and SQLite directory metadata and database-file existence |
-| `ingest-reddit.yml` | Daily at 06:00 UTC or manual | Calls the secret-gated `POST /api/ingest/reddit` endpoint to start a background refresh of all registered sources |
 
-A successful ingest request confirms that the background refresh was accepted; it
-does not confirm successful ingestion from Reddit. The API deployment checks
-systemd service state, not HTTP availability or end-to-end ingestion.
+Hangfire schedules ingestion every six hours. The API also triggers a refresh on startup and logs startup refresh failures. A shared gate runs one full refresh at a time in each API host. Scheduled runs fail for Hangfire to retry when every source fails or no fetchers are registered. The API exposes only read endpoints. The API deployment checks systemd service state. Check refresh logs and the read API to verify ingestion after deployment.
 
 ### Repository secrets
 
@@ -191,7 +190,6 @@ systemd service state, not HTTP availability or end-to-end ingestion.
 | `ORACLE_SSH_KEY` | `deploy-api.yml`, `diagnose-api.yml` | Private key (PEM) |
 | `CLOUDFLARE_API_TOKEN` | `deploy.yml` | Pages edit permissions |
 | `CLOUDFLARE_ACCOUNT_ID` | `deploy.yml` | Cloudflare account ID |
-| `REDDIT_INGEST_SECRET` | `ingest-reddit.yml` | Shared secret for `/api/ingest/reddit` |
 
 Set `ProductHunt__DeveloperToken` in the API service environment on the VM. The API validates it at startup.
 
@@ -217,7 +215,6 @@ Restart=always
 RestartSec=10
 Environment=ASPNETCORE_ENVIRONMENT=Production
 Environment=ASPNETCORE_URLS=http://localhost:5000
-Environment=RedditIngest__Secret=<your-secret>
 Environment=ProductHunt__DeveloperToken=<your-producthunt-token>
 StateDirectory=ai-pulse
 StateDirectoryMode=0750
@@ -283,13 +280,13 @@ Open a PR against `main` and describe what you built and what tests cover it.
 
 ## Privacy
 
-AI Pulse collects zero personal data. No cookies. No analytics scripts. No IP logging. No tracking of any kind. This is enforced by architecture — there is no login system, no session, nothing to collect.
+The application has no login, session cookies, analytics scripts, or application-level visitor tracking. Cloudflare, the VM, and linked external sites are outside the application's privacy controls.
 
 ---
 
 ## License
 
-MIT — free to use, modify, and distribute.
+This checkout does not contain a license file. The intended license needs confirmation from the maintainer.
 
 ---
 

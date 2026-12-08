@@ -3,35 +3,38 @@ using Microsoft.Extensions.Logging;
 
 namespace AiPulse.Infrastructure.Jobs;
 
-public class TrendRefreshJob
+public class TrendRefreshJob(
+    IEnumerable<ITrendFetcher> fetchers,
+    IContentRepository repository,
+    ILogger<TrendRefreshJob> logger,
+    TrendRefreshGate gate)
 {
-    private readonly IEnumerable<ITrendFetcher> _fetchers;
-    private readonly IContentRepository _repository;
-    private readonly ILogger<TrendRefreshJob> _logger;
-
-    public TrendRefreshJob(
-        IEnumerable<ITrendFetcher> fetchers,
-        IContentRepository repository,
-        ILogger<TrendRefreshJob> logger)
-    {
-        _fetchers = fetchers;
-        _repository = repository;
-        _logger = logger;
-    }
-
     public async Task ExecuteAsync(CancellationToken cancellationToken = default)
     {
-        foreach (var fetcher in _fetchers)
+        await gate.Semaphore.WaitAsync(cancellationToken);
+        try
         {
-            try
+            var anySourceSucceeded = false;
+            foreach (var fetcher in fetchers)
             {
-                var items = await fetcher.FetchAsync(cancellationToken);
-                await _repository.UpsertAsync(items, cancellationToken);
+                try
+                {
+                    var items = await fetcher.FetchAsync(cancellationToken);
+                    await repository.UpsertAsync(items, cancellationToken);
+                    anySourceSucceeded = true;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Fetcher {Fetcher} failed during trend refresh", fetcher.GetType().Name);
+                }
             }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Fetcher {Fetcher} failed during trend refresh", fetcher.GetType().Name);
-            }
+
+            if (!anySourceSucceeded)
+                throw new InvalidOperationException("Trend refresh did not successfully fetch and persist any source.");
+        }
+        finally
+        {
+            gate.Semaphore.Release();
         }
     }
 }

@@ -88,6 +88,7 @@ public static class DependencyInjection
             client.DefaultRequestHeaders.UserAgent.ParseAdd(settings.UserAgent);
         });
 
+        services.AddSingleton<TrendRefreshGate>();
         services.AddScoped<TrendRefreshJob>();
 
         return services;

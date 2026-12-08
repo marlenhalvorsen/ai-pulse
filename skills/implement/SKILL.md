@@ -13,9 +13,8 @@ Domain ← Application ← Infrastructure ← Web
 
 - Domain — pure models and enums, zero dependencies
 - Application — interfaces, use cases, DTOs — references Domain only
-- Infrastructure — fetchers, repository, jobs — references Application only
-- Web — Blazor pages, API endpoints, middleware — references Application only
-- Never reference Infrastructure from Web directly — use DI interfaces
+- Infrastructure — fetchers, repository, jobs — depends on the core and its data-access and job libraries
+- API handlers and Blazor pages use application contracts. The API composition root wires Infrastructure and owns startup tasks.
 
 ## SOLID
 - One class, one job
@@ -26,12 +25,12 @@ Domain ← Application ← Infrastructure ← Web
 
 ## DRY
 - Scoring logic only in TrendScoreCalculator
-- URL classification only in UrlClassifier
+- Keep generic URL classification in UrlClassifier. Existing fetchers assign fixed types for their own sources.
 - All config in appsettings.json — never hardcoded
 
 ## Security
 - API keys only from IConfiguration — never hardcoded, never logged
-- EF Core parameterised queries only — no raw SQL
+- Use EF Core parameterised queries for new data access. Do not add raw SQL. The existing startup podcast cleanup uses a fixed DELETE inside a transaction.
 - No cookies, no analytics, no PII
 
 ## Rules
@@ -45,7 +44,7 @@ Domain ← Application ← Infrastructure ← Web
 ```
 feat: implement {feature}
 
-Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>
+AI-Assisted-By: {actual agent name}
 ```
 
 ## Stop condition
