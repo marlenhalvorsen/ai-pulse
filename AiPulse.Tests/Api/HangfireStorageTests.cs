@@ -1,5 +1,6 @@
 using System.Net;
 using AiPulse.Application.Interfaces;
+using AiPulse.Domain.Models;
 using AiPulse.Infrastructure.Configuration;
 using AiPulse.Infrastructure.Fetchers;
 using FluentAssertions;
@@ -11,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Moq;
 
 namespace AiPulse.Tests.Api;
 
@@ -36,6 +38,42 @@ public class HangfireStorageTests
             using var command = connection.CreateCommand();
             command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('Job', 'JobQueue', 'DistributedLock')";
             Convert.ToInt64(command.ExecuteScalar()).Should().Be(3);
+        }
+        finally
+        {
+            await DeleteDatabaseDirectoryAsync(directory);
+        }
+    }
+
+    [Fact]
+    public async Task Startup_WhenRefreshFails_LogsExceptionAndStillServesRequests()
+    {
+        var directory = Directory.CreateTempSubdirectory("aipulse-hangfire-");
+        try
+        {
+            using var logger = new StartupRefreshLogger();
+            using var factory = new ApiFactory(directory.FullName, $"DataSource={Path.Combine(directory.FullName, "hangfire.db")}");
+            using var host = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<ILoggerProvider>(logger);
+                var failingFetcher = new Mock<ITrendFetcher>();
+                failingFetcher.Setup(fetcher => fetcher.FetchAsync(It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new HttpRequestException("Test source failure"));
+                services.AddSingleton(failingFetcher.Object);
+                var repository = new Mock<IContentRepository>();
+                repository.Setup(repo => repo.UpsertAsync(It.IsAny<IEnumerable<ContentItem>>(),
+                    It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("Test write failure"));
+                services.RemoveAll<IContentRepository>();
+                services.AddSingleton(repository.Object);
+            }));
+            using var client = host.CreateClient();
+
+            var response = await client.GetAsync("/api/trending");
+            var error = await logger.Failure.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            error.Should().BeOfType<InvalidOperationException>()
+                .Which.Message.Should().Contain("did not successfully fetch and persist any source");
         }
         finally
         {
@@ -100,6 +138,25 @@ public class HangfireStorageTests
                 await Task.Delay(TimeSpan.FromMilliseconds(50));
             }
         }
+    }
+
+    private sealed class StartupRefreshLogger : ILoggerProvider, ILogger
+    {
+        public TaskCompletionSource<Exception> Failure { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ILogger CreateLogger(string categoryName) => this;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Error;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Error && exception is not null &&
+                formatter(state, exception) == "Startup trend refresh failed.")
+                Failure.TrySetResult(exception);
+        }
+
+        public void Dispose() { }
     }
 
     private sealed class ApiFactory(string directory, string hangfireConnection) : WebApplicationFactory<Program>
