@@ -16,7 +16,7 @@ Read and use the six tracked skill definitions under `skills/`. Both agents shar
 
 ## What this project is
 
-A free, read-only web platform showing what the AI world is talking about right now. Trending content from Reddit and HackerNews, displayed in rows by content type. No login. No tracking. No algorithms.
+A free, read-only web platform showing what the AI world is talking about right now. Six fetchers are registered for Reddit, Hacker News, Product Hunt, DEV.to, GitHub Trending, and podcasts. The home page groups results by source. A shared trend score ranks items using engagement and recency. No login or behavioral tracking.
 
 Tech stack: C# .NET 8 · Blazor WebAssembly (WASM) · SQLite · Hangfire · xUnit. See SPEC.md for full details.
 
@@ -66,12 +66,12 @@ Credit the agent that performed the work in each assisted commit using an `AI-As
 1. GitHub Actions CI/CD — `dotnet build` + `dotnet test` on every PR ✅
 2. TrendScoreCalculator with 7-day decay ✅
 3. ITrendFetcher contract + MockTrendFetcher ✅
-4. RedditFetcher (r/MachineLearning, r/artificial, r/ChatGPT, r/LocalLLaMA, r/singularity) ✅ (present; not reliable in production — Reddit blocks datacenter IPs)
+4. RedditFetcher (r/MachineLearning, r/artificial, r/ChatGPT, r/LocalLLaMA, r/singularity) ✅ (implemented; known production ingestion failure)
 5. HackerNewsFetcher (topstories + beststories, AI keyword filter) ✅
 6. ContentRepository (EF Core + SQLite) ✅
 7. TrendRefreshJob via Hangfire (every 6 hours) ✅
 8. GET /api/trending endpoint + SecurityHeadersMiddleware ✅
-9. Blazor frontend — row-based layout per ContentType ✅
+9. Blazor frontend — home rows and per-source pages ✅
 
 **Should Have / Could Have / Won't Have:** see SPEC.md section 4.
 
@@ -79,16 +79,17 @@ Credit the agent that performed the work in each assisted commit using an `AI-As
 
 ## URL → ContentType classification
 
+`UrlClassifier` implements these rules. Registered fetchers currently assign content types themselves.
+
 ```
 youtube.com / youtu.be          → Video
 spotify.com/episode             → Podcast
-open.spotify.com/show           → Podcast
 podcasts.apple.com              → Podcast
 reddit.com/r/*/comments/*       → Discussion
 news.ycombinator.com/item       → Discussion
 arxiv.org / papers.*            → ResearchPaper
-*.substack.com / beehiiv        → Newsletter
-self-post / no external URL     → Discussion
+*.substack.com / *.beehiiv.com   → Newsletter
+missing or blank URL             → Discussion
 everything else                 → Article
 ```
 

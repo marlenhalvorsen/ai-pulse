@@ -19,9 +19,9 @@ The AI world moves fast. New papers, tools, videos, podcasts, and debates emerge
 | API | C# .NET 8 — ASP.NET Core Web API, minimal API style (`AiPulse.Api`) |
 | Frontend | Blazor WASM (`AiPulse.Client`) |
 | Database | SQLite via Entity Framework Core |
-| Background Jobs | Hangfire with SQLite storage (persists across restarts) |
+| Background Jobs | Hangfire with separate SQLite job storage (persists across restarts) |
 | HTTP Client | `IHttpClientFactory` per named client |
-| Testing | xUnit + Moq + FluentAssertions |
+| Testing | xUnit + Moq + FluentAssertions + bUnit + NetArchTest |
 | API hosting | Oracle Cloud free-tier VM · Cloudflare Tunnel · systemd |
 | Frontend hosting | Cloudflare Pages |
 | CI/CD | GitHub Actions |
@@ -32,18 +32,18 @@ The AI world moves fast. New papers, tools, videos, podcasts, and debates emerge
 
 ### Layer Map
 
-Strict dependency rule: **Domain ← Application ← Infrastructure ← Api**
+Core dependency direction: **Domain ← Application ← Infrastructure**. Presentation depends on the core contracts. The API host is the composition root and also references Infrastructure for registration and startup tasks.
 
 ```
 AiPulse.Domain          # Pure models, enums — no dependencies
 AiPulse.Application     # Use cases, interfaces, DTOs — references Domain only
 AiPulse.Infrastructure  # Fetchers, EF Core, Hangfire — references Application
-AiPulse.Api             # ASP.NET host, DI wiring, endpoints — references Application
+AiPulse.Api             # ASP.NET host and composition root — references Application and Infrastructure
 AiPulse.Client          # Blazor WASM frontend — references Application + Domain
 AiPulse.Tests           # All tests — xUnit + Moq + FluentAssertions
 ```
 
-Dependency rule enforced by .csproj project references. `AiPulse.Api` never references Infrastructure by type.
+Project references and selected NetArchTest checks cover layer boundaries. API endpoint handlers use application queries. `Program.cs` wires Infrastructure and resolves the database, refresh job, and podcast cleanup.
 
 ### File Structure
 
@@ -52,7 +52,7 @@ AiPulse/
   AiPulse.Domain/
     Models/ContentItem.cs
     Models/TrendScore.cs
-    Enums/ContentType.cs      # Video, Podcast, Article, Newsletter, ResearchPaper, Discussion
+    Enums/ContentType.cs      # Video, Podcast, Article, Newsletter, ResearchPaper, Discussion, Tool, Repository
     Enums/SourceType.cs       # HackerNews, DevTo, GitHub, ProductHunt, Podcast, Reddit
   AiPulse.Application/
     Interfaces/
@@ -77,10 +77,10 @@ AiPulse/
     Persistence/
       AppDbContext.cs
       ContentRepository.cs
+      PodcastDescriptionCleanup.cs
     Jobs/
       TrendRefreshJob.cs
       TrendRefreshGate.cs
-      PodcastDescriptionCleanup.cs
     Configuration/              # typed settings classes per source
     DependencyInjection.cs
   AiPulse.Api/
@@ -123,10 +123,10 @@ AiPulse/
 | Principle | How it applies |
 |---|---|
 | **S** Single Responsibility | Each fetcher fetches one source. `UrlClassifier` only classifies. `TrendScoreCalculator` only scores. |
-| **O** Open/Closed | Adding a new source = implement `ITrendFetcher`. No existing class modified. |
-| **L** Liskov Substitution | `MockTrendFetcher` and all real fetchers are interchangeable — all pass contract tests. |
+| **O** Open/Closed | Add a source by implementing `ITrendFetcher` and registering it in DI. The refresh loop discovers fetchers through the interface. |
+| **L** Liskov Substitution | The refresh job accepts any `ITrendFetcher`. Source-specific parsing and behavior are covered by individual fetcher tests. |
 | **I** Interface Segregation | `ITrendFetcher` (fetch), `IContentRepository` (read/write), `ITrendingQuery` (read-only). No fat interfaces. |
-| **D** Dependency Inversion | All dependencies injected via constructor. `new ConcreteClass()` only in `Program.cs`. |
+| **D** Dependency Inversion | Inject service dependencies through constructors. Keep composition in `Program.cs` and Infrastructure DI registration. |
 
 ---
 
@@ -134,32 +134,34 @@ AiPulse/
 
 ### ✅ Must Have (complete)
 
-- GitHub Actions CI/CD — `dotnet build` + `dotnet test` on every PR, blocks merge on failure
+- GitHub Actions CI/CD — `dotnet build` + `dotnet test` on PRs targeting `main`
 - TrendScoreCalculator with 7-day decay window
 - HackerNewsFetcher (topstories + beststories, AI keyword filter)
 - DevToFetcher (AI tags)
 - GitHubTrendingFetcher (AI keyword filter)
 - ProductHuntFetcher
 - PodcastFetcher (curated RSS feeds)
-- UrlClassifier mapping links to ContentType
+- RedditFetcher implemented and registered. Restoring reliable production ingestion is still pending.
+- Standalone `UrlClassifier` with tested URL rules. Current fetchers assign content types directly.
 - ContentRepository (EF Core + SQLite)
 - TrendRefreshJob via Hangfire (every 6 hours, SQLite-backed)
 - Public read-only API: `GET /api/trending`, `GET /api/source/{name}`
-- Blazor WASM frontend — row-based layout per content type
-- Rate limiting (60 req/min per IP, 429 on breach)
+- Blazor WASM frontend — home rows by source and per-source pages
+- API time-window filtering for the last 24 hours or seven days
+- Rate limiting (shared fixed window of 60 requests per minute, 429 on breach)
 - Security headers middleware (CSP, HSTS, X-Frame-Options, etc.)
 - CORS locked to known frontend origins
-- Full TDD test suite for all domain logic, fetchers, and API endpoints
+- Automated tests for scoring, classification, fetchers, persistence, the API, frontend components, and selected architectural boundaries
 - Deploy pipeline: GitHub Actions → Oracle Cloud VM (API) + Cloudflare Pages (frontend)
-- Cloudflare Tunnel exposing API at `api.marlenhalvorsen.dev` (no open inbound ports)
+- Cloudflare Tunnel exposing API at `api.marlenhalvorsen.dev` while the API service binds to loopback
 
 ### 🔵 Should Have
 
 - Restore Reddit ingestion in production; the integration is retained as technical debt.
 - Keyword search across trending item titles
-- Filter by time window: Last 24h / Last 7 days
+- Frontend time-window selector
 - Health check endpoint: `GET /health`
-- Structured logging
+- Broader structured observability. Refresh and startup failures already use `ILogger`.
 
 ### 🟡 Could Have
 
@@ -173,7 +175,7 @@ AiPulse/
 - User accounts, login, or any authentication
 - Personalisation or recommendation algorithms
 - Paid tiers or paywalled features
-- Scraping third-party sites (public APIs only)
+- General-purpose third-party scraping. GitHub Trending already uses targeted parsing of its public HTML page.
 - Native mobile apps
 - Push notifications or email digests
 
@@ -181,15 +183,16 @@ AiPulse/
 
 ## 5. Data Sources & Trending Signal
 
-### Active Sources
+### Registered Sources
 
 | Source | Fetcher | Notes |
 |---|---|---|
-| HackerNews | `HackerNewsFetcher` | topstories + beststories, AI keyword filter |
-| Dev.to | `DevToFetcher` | AI/ML tags |
-| GitHub Trending | `GitHubTrendingFetcher` | AI keyword filter on repo descriptions |
-| Product Hunt | `ProductHuntFetcher` | AI category |
-| Podcasts | `PodcastFetcher` | Curated RSS feeds (Latent Space, Hard Fork, etc.) |
+| Reddit | `RedditFetcher` | Hot posts from five configured subreddits through a Cloudflare Worker. Stored as discussions. Known production ingestion failure. |
+| Hacker News | `HackerNewsFetcher` | First 50 unique IDs across top stories then best stories by default. AI keyword match on titles. Stored as discussions. |
+| DEV.to | `DevToFetcher` | Configured AI/ML tags, deduplicated by article ID. Positive reactions populate upvotes. |
+| GitHub Trending | `GitHubTrendingFetcher` | Parses `/trending` HTML and matches AI keywords in owner/repository names and descriptions. Uses stars today as upvotes and the fetch time as `PostedAt`. |
+| Product Hunt | `ProductHuntFetcher` | Token-authenticated GraphQL query for vote-ranked posts since midnight UTC. Stored as tools. The query has no AI-category filter. |
+| Podcasts | `PodcastFetcher` | Curated RSS feeds such as Latent Space and Hard Fork. Upvotes and comments are zero. |
 
 ### Known Limitations
 
@@ -203,12 +206,16 @@ AiPulse/
 TrendScore = (upvotes × 0.6) + (comments × 0.3) + (recency_boost × 0.1)
 ```
 
-- Items older than 7 days decay to zero
+- `recency_boost = 1 - max(0, ageInDays) / 7` for items younger than seven days. The entire score becomes zero at age seven days. The recency bonus is the only term that declines before the cutoff.
+- The repository filters by `PostedAt` strictly after the selected cutoff and by any requested source or content type. It drops nonpositive scores, sorts descending, and applies the limit. The calculation is shared in `TrendScoreCalculator`.
+
+### Refresh lifecycle
 - Hangfire is the only recurring ingestion scheduler and runs `TrendRefreshJob` every six hours. The API also triggers a refresh on startup in all environments.
 - Both triggers share a gate within each API host. A run that overlaps a refresh waits, then runs with its own scope. This avoids duplicate simultaneous fetches and competing writes to SQLite from these two triggers.
 - The job logs each source failure and completes if any source fetches and persists successfully, including an empty result. If no source succeeds or no fetchers are registered, the job throws so Hangfire can record the failure and retry.
 - The gate is local to the API host. Separate API processes sharing the same databases can still overlap. The independent startup podcast cleanup can also write while a refresh is running.
-- All scoring logic lives exclusively in `TrendScoreCalculator`
+- The startup launcher catches and logs exceptions from the full refresh. The separate podcast cleanup fetches episodes and only replaces the cached podcast rows inside a transaction when it has results.
+- The job counts successful method calls. A fetcher can return an empty result after upstream failures, such as when every podcast feed responds with an HTTP failure, or when Product Hunt returns a payload without post data. Persistence failures can also affect subsequent sources because they share one scoped EF Core context.
 
 ---
 
@@ -218,8 +225,10 @@ TrendScore = (upvotes × 0.6) + (comments × 0.3) + (recency_boost × 0.1)
 
 Query parameters:
 - `type` (optional) — `video`, `podcast`, `article`, `newsletter`, `research`, `discussion`
-- `limit` (optional, default 10, max 50)
-- `window` (optional, default `week`) — `day` or `week`
+- `limit` (optional, default 10, clamped to 1–50)
+- `window` (optional, default `week`) — exact `day` selects 24 hours. Other values select seven days.
+
+Unrecognized `type` values use the unfiltered query. Without a type filter, the limit applies per content type, with separate Reddit and Hacker News selections for discussions. The response groups selected items by source label and does not apply a second global sort. With a type filter the limit applies to the whole selection. On this endpoint both row and item `contentType` fields carry the source row label. The source endpoint uses the actual item type instead.
 
 Response shape:
 ```json
@@ -234,7 +243,7 @@ Response shape:
           "title": "The GPT-5 episode",
           "url": "https://www.latent.space/p/gpt5",
           "sourceName": "Latent Space",
-          "trendScore": 312.4,
+          "trendScore": 0.08511904761904762,
           "upvotes": 0,
           "commentCount": 0,
           "postedAt": "2026-04-17T09:00:00Z",
@@ -248,10 +257,13 @@ Response shape:
 
 ### `GET /api/source/{sourceName}`
 
-Returns trending items filtered to a single source.
+Returns trending items filtered to a single source. Source names are case-insensitive.
 
 - `sourceName`: `HackerNews`, `DevTo`, `GitHub`, `ProductHunt`, `Podcast`, `Reddit`
-- Query parameters: `limit` (default 20, max 50), `window` (`day` or `week`)
+- Query parameters: `limit` (default 20, clamped to 1–50) and `window` (default `week`, exact `day` selects 24 hours).
+- Returns `generatedAt`, `source`, and `items` ordered by descending trend score. Reddit remains queryable even though the sidebar hides it.
+
+The API exposes no manual ingestion endpoint on this branch. The former GitHub Actions ingestion workflow and its shared-secret configuration have been removed.
 
 ---
 
@@ -293,6 +305,8 @@ directory.
 Local development uses the relative filenames `aipulse.db` and `hangfire.db`.
 Hangfire receives the `DataSource` filename parsed from its connection string.
 
+The repository also contains a Dockerfile for packaging the API. The current deployment workflows publish to the VM and Cloudflare Pages directly.
+
 ### GitHub Actions Workflows
 
 | Workflow | Trigger | Action |
@@ -322,7 +336,7 @@ take precedence over JSON configuration; use an absolute SQLite `DataSource` und
 
 ## 8. Privacy & Security
 
-### What the application NEVER does
+### Application privacy requirements
 
 - Never sets any identifying cookie
 - Never loads third-party analytics scripts
@@ -331,7 +345,7 @@ take precedence over JSON configuration; use an absolute SQLite `DataSource` und
 
 ### Security Headers
 
-Implemented in `SecurityHeadersMiddleware`, applied to every response:
+`SecurityHeadersMiddleware` sets these headers on API responses. Hosting and proxy headers are outside the middleware's control:
 
 ```
 Content-Security-Policy:   default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: i.ytimg.com; frame-ancestors 'none'
@@ -346,8 +360,8 @@ Server header:             Removed entirely
 ### Other Security Controls
 
 - **CORS**: `AllowedOrigins` in config — locked to `localhost:5243`, `ai-pulse-70n.pages.dev`, `marlenhalvorsen.dev`, `www.marlenhalvorsen.dev`
-- **Rate limiting**: Fixed window, 60 req/min per IP on all API endpoints; `429 Too Many Requests` on breach
-- **EF Core parameterised queries**: No raw SQL
+- **Rate limiting**: Fixed window, shared 60 req/min budget across both read endpoints; `429 Too Many Requests` on breach
+- **Data access**: Read and upsert paths use EF Core. Startup podcast cleanup currently uses a fixed SQL DELETE with no user input inside its cache replacement transaction.
 
 ---
 
