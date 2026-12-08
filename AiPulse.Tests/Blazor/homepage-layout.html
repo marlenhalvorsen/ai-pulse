@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Homepage row layout regression</title>
+</head>
+<body>
+    <pre id="result">RUNNING</pre>
+    <script>
+        // Open this fixture in Chromium, or use --headless --dump-dom and check #result.
+        const result = document.querySelector("#result");
+        const stylesheet = new URL("../../AiPulse.Client/wwwroot/css/site.css", location.href);
+        const cards = Array.from({ length: 10 }, (_, index) =>
+            `<a class="trending-card" href="#">Card ${index + 1}</a>`).join("");
+
+        function checkLayout(width) {
+            return new Promise((resolve) => {
+                const frame = document.createElement("iframe");
+                frame.width = width;
+                frame.height = 600;
+                frame.onload = () => {
+                    const page = frame.contentDocument;
+                    const viewport = page.documentElement;
+                    const sidebar = page.querySelector(".sidebar").getBoundingClientRect();
+                    const row = page.querySelector(".trending-row__scroll");
+                    const bounds = row.getBoundingClientRect();
+                    const mobile = width < 640;
+                    const padding = mobile ? 16 : 24;
+                    const failures = [];
+
+                    if (Math.abs(bounds.left - (mobile ? 0 : sidebar.right) - padding) > 1 ||
+                        Math.abs(viewport.clientWidth - bounds.right - padding) > 1) {
+                        failures.push("row does not fill the content area with the expected side padding");
+                    }
+
+                    if (viewport.scrollWidth > viewport.clientWidth) {
+                        failures.push("page overflows horizontally");
+                    }
+
+                    row.scrollLeft = row.scrollWidth;
+                    if (row.scrollLeft <= 0) {
+                        failures.push("cards cannot scroll horizontally");
+                    }
+
+                    if (mobile && bounds.top < sidebar.bottom) {
+                        failures.push("sidebar does not stack above the feed");
+                    }
+
+                    resolve(failures.map(failure => `${width}px: ${failure}`));
+                };
+                frame.srcdoc = `<!doctype html>
+                    <link rel="stylesheet" href="${stylesheet.href}">
+                    <div class="layout">
+                        <nav class="sidebar">Sources</nav>
+                        <div class="layout__content">
+                            <div class="trending-feed">
+                                <section class="trending-row">
+                                    <div class="trending-row__scroll">${cards}</div>
+                                </section>
+                            </div>
+                        </div>
+                    </div>`;
+                document.body.append(frame);
+            });
+        }
+
+        Promise.all([checkLayout(1920), checkLayout(390), checkLayout(320)]).then(results => {
+            const failures = results.flat();
+            result.textContent = failures.length ? failures.join("\n") : "PASS";
+        });
+    </script>
+</body>
+</html>
