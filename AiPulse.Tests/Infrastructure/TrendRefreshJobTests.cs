@@ -16,7 +16,7 @@ public class TrendRefreshJobTests : IDisposable
     public void Dispose() => _gate.Dispose();
 
     [Fact]
-    public async Task ExecuteAsync_CallsEveryFetcher()
+    public async Task ExecuteAsync_WhenFetchersReturnNoItems_PersistsEmptyResultsAndSucceeds()
     {
         var fetcher1 = new Mock<ITrendFetcher>();
         var fetcher2 = new Mock<ITrendFetcher>();
@@ -31,6 +31,7 @@ public class TrendRefreshJobTests : IDisposable
 
         fetcher1.Verify(f => f.FetchAsync(default), Times.Once);
         fetcher2.Verify(f => f.FetchAsync(default), Times.Once);
+        _repositoryMock.Verify(r => r.UpsertAsync(It.Is<IEnumerable<ContentItem>>(items => !items.Any()), default), Times.Exactly(2));
     }
 
     [Fact]
@@ -82,13 +83,59 @@ public class TrendRefreshJobTests : IDisposable
         upserted.Single().Id.Should().Be("hn-1");
     }
 
-    [Fact]
-    public async Task ExecuteAsync_WhenNoFetchers_DoesNotCallRepository()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_WhenAllSourcesFail_AttemptsEverySourceAndThrows(bool fetchFails)
     {
-        var job = new TrendRefreshJob([], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance, _gate);
+        var first = new Mock<ITrendFetcher>();
+        var second = new Mock<ITrendFetcher>();
+        foreach (var fetcher in new[] { first, second })
+        {
+            if (fetchFails)
+                fetcher.Setup(f => f.FetchAsync(default)).ThrowsAsync(new HttpRequestException("timeout"));
+            else
+                fetcher.Setup(f => f.FetchAsync(default)).ReturnsAsync([MakeItem("item")]);
+        }
+        _repositoryMock.Setup(r => r.UpsertAsync(It.IsAny<IEnumerable<ContentItem>>(), default))
+            .ThrowsAsync(new InvalidOperationException("write failed"));
+        var job = new TrendRefreshJob([first.Object, second.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance, _gate);
+
+        var execute = () => job.ExecuteAsync();
+
+        await execute.Should().ThrowAsync<InvalidOperationException>();
+        first.Verify(f => f.FetchAsync(default), Times.Once);
+        second.Verify(f => f.FetchAsync(default), Times.Once);
+        _repositoryMock.Verify(r => r.UpsertAsync(It.IsAny<IEnumerable<ContentItem>>(), default),
+            Times.Exactly(fetchFails ? 0 : 2));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenOneWriteFails_ContinuesAndSucceedsIfNextWriteSucceeds()
+    {
+        var first = new Mock<ITrendFetcher>();
+        var second = new Mock<ITrendFetcher>();
+        first.Setup(f => f.FetchAsync(default)).ReturnsAsync([MakeItem("first")]);
+        second.Setup(f => f.FetchAsync(default)).ReturnsAsync([]);
+        _repositoryMock.SetupSequence(r => r.UpsertAsync(It.IsAny<IEnumerable<ContentItem>>(), default))
+            .ThrowsAsync(new InvalidOperationException("write failed"))
+            .Returns(Task.CompletedTask);
+        var job = new TrendRefreshJob([first.Object, second.Object], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance, _gate);
 
         await job.ExecuteAsync();
 
+        second.Verify(f => f.FetchAsync(default), Times.Once);
+        _repositoryMock.Verify(r => r.UpsertAsync(It.Is<IEnumerable<ContentItem>>(items => !items.Any()), default), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenNoFetchers_ThrowsWithoutCallingRepository()
+    {
+        var job = new TrendRefreshJob([], _repositoryMock.Object, NullLogger<TrendRefreshJob>.Instance, _gate);
+
+        var execute = () => job.ExecuteAsync();
+
+        await execute.Should().ThrowAsync<InvalidOperationException>();
         _repositoryMock.Verify(r => r.UpsertAsync(It.IsAny<IEnumerable<ContentItem>>(), default), Times.Never);
     }
 
