@@ -26,6 +26,10 @@ a:hover { text-decoration: underline; }
     max-width: 1200px;
 }
 
+.layout__content:has(> .trending-feed) {
+    max-width: none;
+}
+
 /* ── Sidebar ──────────────────────────────────────────────── */
 .sidebar {
     width: 220px;
