@@ -1,4 +1,9 @@
+using AiPulse.Application.Interfaces;
+using AiPulse.Infrastructure.Fetchers;
+using AiPulse.Infrastructure.Jobs;
 using FluentAssertions;
+using Hangfire;
+using Hangfire.Storage;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -31,10 +36,25 @@ public class HangfireScheduleTests : IClassFixture<HangfireScheduleTests.ApiFact
     public HangfireScheduleTests(ApiFactory factory) => _factory = factory;
 
     [Fact]
-    public void TrendRefreshCron_IsConfiguredAsEvery6Hours()
+    public void TrendRefresh_IsRegisteredWithHangfireEvery6Hours()
     {
-        var config = _factory.Services.GetRequiredService<IConfiguration>();
+        using var connection = _factory.Services.GetRequiredService<JobStorage>().GetConnection();
+        var job = connection.GetRecurringJobs().Should().ContainSingle(entry => entry.Id == "trend-refresh").Subject;
 
-        config["Hangfire:TrendRefreshCron"].Should().Be("0 */6 * * *");
+        job.Cron.Should().Be("0 */6 * * *");
+        job.Job.Type.Should().Be<TrendRefreshJob>();
+        job.Job.Method.Name.Should().Be(nameof(TrendRefreshJob.ExecuteAsync));
+    }
+
+    [Fact]
+    public void Startup_RegistersAllProductionFetchers()
+    {
+        using var scope = _factory.Services.CreateScope();
+        scope.ServiceProvider.GetServices<ITrendFetcher>().Select(fetcher => fetcher.GetType())
+            .Should().BeEquivalentTo(new[]
+            {
+                typeof(RedditFetcher), typeof(HackerNewsFetcher), typeof(ProductHuntFetcher),
+                typeof(DevToFetcher), typeof(GitHubTrendingFetcher), typeof(PodcastFetcher)
+            });
     }
 }
