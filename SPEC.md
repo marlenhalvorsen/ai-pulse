@@ -206,6 +206,7 @@ TrendScore = (upvotes × 0.6) + (comments × 0.3) + (recency_boost × 0.1)
 - Items older than 7 days decay to zero
 - Hangfire is the only recurring ingestion scheduler and runs `TrendRefreshJob` every six hours. The API also triggers a refresh on startup in all environments.
 - Both triggers share a gate within each API host. A run that overlaps a refresh waits, then runs with its own scope. This avoids duplicate simultaneous fetches and competing writes to SQLite from these two triggers.
+- The job logs each source failure and completes if any source fetches and persists successfully, including an empty result. If no source succeeds or no fetchers are registered, the job throws so Hangfire can record the failure and retry.
 - The gate is local to the API host. Separate API processes sharing the same databases can still overlap. The independent startup podcast cleanup can also write while a refresh is running.
 - All scoring logic lives exclusively in `TrendScoreCalculator`
 

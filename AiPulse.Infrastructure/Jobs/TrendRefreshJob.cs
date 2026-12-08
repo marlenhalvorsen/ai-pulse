@@ -14,18 +14,23 @@ public class TrendRefreshJob(
         await gate.Semaphore.WaitAsync(cancellationToken);
         try
         {
+            var anySourceSucceeded = false;
             foreach (var fetcher in fetchers)
             {
                 try
                 {
                     var items = await fetcher.FetchAsync(cancellationToken);
                     await repository.UpsertAsync(items, cancellationToken);
+                    anySourceSucceeded = true;
                 }
                 catch (Exception ex)
                 {
                     logger.LogError(ex, "Fetcher {Fetcher} failed during trend refresh", fetcher.GetType().Name);
                 }
             }
+
+            if (!anySourceSucceeded)
+                throw new InvalidOperationException("Trend refresh did not successfully fetch and persist any source.");
         }
         finally
         {
