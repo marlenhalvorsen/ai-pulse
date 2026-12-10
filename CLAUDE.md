@@ -2,4 +2,4 @@
 
 @AGENTS.md
 
-The shared instructions apply to Claude Code. The tracked pipeline skills live in `skills/`.
+Claude Code discovers the shared pipeline skills through `.claude/skills/`. See the Windows setup in [AGENTS.md](AGENTS.md).

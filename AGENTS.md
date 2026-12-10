@@ -10,7 +10,9 @@ Use the skills pipeline for all new features:
 - Individual skills: `/write-tests`, `/implement`, `/review`, `/open-pr`
 - Always wait for human "continue" before starting next feature
 
-Read and use the six tracked skill definitions under `skills/`. Both agents share this workflow.
+Read and use the six skill definitions tracked under `skills/`. This is the canonical directory for both agents.
+
+On Windows, run `powershell -NoProfile -File .\scripts\setup-skills.ps1` from the repository root to create the local discovery junctions at `.agents/skills/` for Codex and `.claude/skills/` for Claude Code. Run it once per checkout or worktree. The script preserves old copies in a local backup. Edit the definitions under `skills/`.
 
 ---
 
@@ -56,7 +58,7 @@ Credit the agent that performed the work in each assisted commit using an `AI-As
 - Use `gh pr create` to open the PR automatically
 - **STOP after opening the PR** — do not write any more code
 - Wait for explicit "continue" or "next" before starting the next feature
-- Never merge your own PRs
+- A human must approve each PR before merging. Never merge your own PRs.
 
 ---
 
