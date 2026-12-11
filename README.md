@@ -257,6 +257,104 @@ connection string.
 
 ---
 
+## Run the API in Docker
+
+The image runs the ASP.NET Core API and its Hangfire worker in the same process.
+Build it from the repository root with Docker Desktop set to Linux containers.
+
+### Local Windows test with PowerShell
+
+Create a fresh named volume for each test. The API listens on port 10000 in the
+container and is published only on the Windows loopback interface.
+
+```powershell
+docker build --tag ai-pulse-api:local .
+$volume = "ai-pulse-test-$([guid]::NewGuid().ToString('N'))"
+docker volume create $volume
+$token = Read-Host 'Product Hunt developer token' -AsSecureString
+$env:ProductHunt__DeveloperToken = [System.Net.NetworkCredential]::new('', $token).Password
+Remove-Variable token
+
+function Start-AiPulseTestContainer {
+    docker run --detach --name ai-pulse-api-test --publish 127.0.0.1:10000:10000 `
+        --mount "type=volume,source=$volume,target=/var/lib/ai-pulse" `
+        --env ProductHunt__DeveloperToken `
+        --env 'ConnectionStrings__DefaultConnection=DataSource=/var/lib/ai-pulse/aipulse.db' `
+        --env 'ConnectionStrings__HangfireConnection=DataSource=/var/lib/ai-pulse/hangfire.db' `
+        ai-pulse-api:local
+}
+
+Start-AiPulseTestContainer
+```
+
+Once the API is listening, check for HTTP 200 and record both database inode
+numbers. Stop and remove the container, then start a replacement using the same
+volume. Check for HTTP 200 and matching inode numbers after it starts.
+
+```powershell
+(Invoke-WebRequest -UseBasicParsing http://127.0.0.1:10000/api/trending).StatusCode
+$databasePaths = @('/var/lib/ai-pulse/aipulse.db', '/var/lib/ai-pulse/hangfire.db')
+docker exec ai-pulse-api-test stat -c '%i %n' @databasePaths
+
+docker stop ai-pulse-api-test
+docker rm ai-pulse-api-test
+Start-AiPulseTestContainer
+
+# Wait for the replacement API to listen before running these checks.
+(Invoke-WebRequest -UseBasicParsing http://127.0.0.1:10000/api/trending).StatusCode
+docker exec ai-pulse-api-test stat -c '%i %n' @databasePaths
+```
+
+After testing, stop and remove `ai-pulse-api-test` and clear the token with
+`Remove-Item Env:ProductHunt__DeveloperToken`. To discard the test data, run
+`docker volume rm $volume`.
+
+### Oracle VM bind mount
+
+For a future cutover, make the API image available on the VM and use the VM's
+existing `/var/lib/ai-pulse` directory as the bind-mount source. SQLite needs
+write access to the directory for journal files and to any existing database
+and journal files. Run the preflight with the same image and
+effective user as the API container. If you supply a `--user` override, pass it
+to both commands.
+
+```bash
+docker run --rm --entrypoint sh \
+  --mount type=bind,source=/var/lib/ai-pulse,target=/var/lib/ai-pulse \
+  ai-pulse-api:local -ec '
+    id
+    cd /var/lib/ai-pulse
+    probe=$(mktemp .write-check.XXXXXX)
+    rm "$probe"
+    for file in aipulse.db hangfire.db aipulse.db-* hangfire.db-*; do
+      if [ -e "$file" ]; then
+        test -r "$file" && test -w "$file" || { echo "Check permissions: $file" >&2; exit 1; }
+      fi
+    done
+  '
+```
+
+If the preflight fails, check the directory and database ownership and mode on
+the VM against the UID and GID printed by `id`. At cutover, stop the systemd
+service and confirm it is inactive before opening the same databases with the
+container. Export the Product Hunt token in the shell that starts Docker.
+
+```bash
+sudo systemctl stop ai-pulse-api || exit 1
+test "$(sudo systemctl show ai-pulse-api --property=ActiveState --value)" = inactive || exit 1
+
+read -rsp 'Product Hunt developer token: ' ProductHunt__DeveloperToken
+printf '\n'
+export ProductHunt__DeveloperToken
+docker run --detach --name ai-pulse-api --publish 127.0.0.1:5000:10000 \
+  --mount type=bind,source=/var/lib/ai-pulse,target=/var/lib/ai-pulse \
+  --env ProductHunt__DeveloperToken \
+  --env 'ConnectionStrings__DefaultConnection=DataSource=/var/lib/ai-pulse/aipulse.db' \
+  --env 'ConnectionStrings__HangfireConnection=DataSource=/var/lib/ai-pulse/hangfire.db' \
+  ai-pulse-api:local
+unset ProductHunt__DeveloperToken
+```
+
 ## Contributing
 
 Contributions are welcome. Please follow the project's Git workflow:

@@ -13,7 +13,6 @@ WORKDIR /app
 
 COPY --from=build /app/publish .
 
-# Render injects PORT at runtime; default to 10000 (Render standard)
 ENV ASPNETCORE_URLS=http://+:10000
 EXPOSE 10000
 
