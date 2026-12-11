@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Moq;
 
 namespace AiPulse.Tests.Api;
@@ -28,6 +29,21 @@ public class TrendingEndpointTests : IClassFixture<TrendingEndpointTests.ApiFact
                 {
                     ["ProductHunt:DeveloperToken"] = "test-token",
                     ["ConnectionStrings:DefaultConnection"] = $"DataSource={_dbName};Mode=Memory;Cache=Shared"
+                }));
+        }
+    }
+
+    private sealed class ConfiguredRateLimitApiFactory : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureLogging(logging => logging.ClearProviders().AddConsole());
+            builder.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ProductHunt:DeveloperToken"] = "test-token",
+                    ["ConnectionStrings:DefaultConnection"] = $"DataSource=test-rate-limit-{Guid.NewGuid():N};Mode=Memory;Cache=Shared"
                 }));
         }
     }
@@ -79,24 +95,25 @@ public class TrendingEndpointTests : IClassFixture<TrendingEndpointTests.ApiFact
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
 
-        var client = _factory.WithWebHostBuilder(b =>
+        var previousPermitLimit = Environment.GetEnvironmentVariable("RateLimiting__PermitLimit");
+        Environment.SetEnvironmentVariable("RateLimiting__PermitLimit", "1");
+        try
         {
-            b.ConfigureAppConfiguration((_, cfg) =>
-                cfg.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["RateLimiting:PermitLimit"] = "1"
-                }));
-            b.ConfigureServices(services =>
-            {
-                services.AddSingleton(mock.Object);
-            });
-        }).CreateClient();
+            using var factory = new ConfiguredRateLimitApiFactory();
+            var client = factory.WithWebHostBuilder(b =>
+                b.ConfigureServices(services => services.AddSingleton(mock.Object)))
+                .CreateClient();
 
-        var firstResponse = await client.GetAsync("/api/trending");
-        var secondResponse = await client.GetAsync("/api/trending");
+            var firstResponse = await client.GetAsync("/api/trending");
+            var secondResponse = await client.GetAsync("/api/trending");
 
-        firstResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        secondResponse.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+            firstResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+            secondResponse.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RateLimiting__PermitLimit", previousPermitLimit);
+        }
     }
 
     [Fact]
