@@ -1,0 +1,26 @@
+# Build output and repository metadata
+**/bin
+**/obj
+**/TestResults
+.git
+.vs
+.agents
+.claude
+
+# Local configuration and secrets
+**/appsettings.Development.json
+**/appsettings.Local.json
+**/.env*
+**/secrets.json
+**/*.pfx
+**/*.p12
+**/*.pem
+**/*.key
+
+# SQLite databases and journal files
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite-*
+**/*.sqlite3
+**/*.sqlite3-*
