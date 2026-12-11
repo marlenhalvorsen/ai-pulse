@@ -3,6 +3,7 @@ using Hangfire.Storage.SQLite;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.Sqlite;
 using AiPulse.Api.Api;
+using AiPulse.Api.Configuration;
 using AiPulse.Api.Middleware;
 using AiPulse.Application.Interfaces;
 using AiPulse.Application.UseCases;
@@ -32,6 +33,11 @@ builder.Services.AddHangfireServer();
 
 var allowedOrigins = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>() ?? [];
 
+var rateLimitingSettings = builder.Configuration.GetSection("RateLimiting").Get<RateLimitingSettings>()
+    ?? throw new InvalidOperationException("RateLimiting configuration is required.");
+if (!rateLimitingSettings.IsValid)
+    throw new InvalidOperationException("RateLimiting:PermitLimit and RateLimiting:WindowSeconds must be positive integers.");
+
 builder.Services.AddCors(options =>
     options.AddDefaultPolicy(policy =>
         policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod()));
@@ -40,8 +46,8 @@ builder.Services.AddRateLimiter(options =>
 {
     options.AddFixedWindowLimiter("api", limiter =>
     {
-        limiter.PermitLimit = 60;
-        limiter.Window = TimeSpan.FromMinutes(1);
+        limiter.PermitLimit = rateLimitingSettings.PermitLimit;
+        limiter.Window = TimeSpan.FromSeconds(rateLimitingSettings.WindowSeconds);
         limiter.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
         limiter.QueueLimit = 0;
     });
