@@ -68,6 +68,38 @@ public class TrendingEndpointTests : IClassFixture<TrendingEndpointTests.ApiFact
     }
 
     [Fact]
+    public async Task GetTrending_ConfiguredRateLimit_IsEnforced()
+    {
+        var mock = new Mock<ITrendingQuery>();
+        mock.Setup(q => q.GetTrendingAsync(
+                It.IsAny<ContentType?>(),
+                It.IsAny<SourceType?>(),
+                It.IsAny<int>(),
+                It.IsAny<TimeSpan>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var client = _factory.WithWebHostBuilder(b =>
+        {
+            b.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["RateLimiting:PermitLimit"] = "1"
+                }));
+            b.ConfigureServices(services =>
+            {
+                services.AddSingleton(mock.Object);
+            });
+        }).CreateClient();
+
+        var firstResponse = await client.GetAsync("/api/trending");
+        var secondResponse = await client.GetAsync("/api/trending");
+
+        firstResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        secondResponse.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    [Fact]
     public async Task GetTrending_ResponseContainsGeneratedAtAndRows()
     {
         var client = CreateClient();
