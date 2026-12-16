@@ -20,7 +20,7 @@ On Windows, run `powershell -NoProfile -File .\scripts\setup-skills.ps1` from th
 
 A free, read-only web platform showing what the AI world is talking about right now. Six fetchers are registered for Reddit, Hacker News, Product Hunt, DEV.to, GitHub Trending, and podcasts. The home page groups results by source. A shared trend score ranks items using engagement and recency. No login or behavioral tracking.
 
-Tech stack: C# .NET 8 · Blazor WebAssembly (WASM) · SQLite · Hangfire · xUnit. See SPEC.md for full details.
+Tech stack: C# .NET 10 · Blazor WebAssembly (WASM) · SQLite · Hangfire · xUnit. See SPEC.md for full details.
 
 ---
 

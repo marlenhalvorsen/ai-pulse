@@ -16,7 +16,7 @@ The AI world moves fast. New papers, tools, videos, podcasts, and debates emerge
 
 | Concern | Choice |
 |---|---|
-| API | C# .NET 8 — ASP.NET Core Web API, minimal API style (`AiPulse.Api`) |
+| API | C# .NET 10 — ASP.NET Core Web API, minimal API style (`AiPulse.Api`) |
 | Frontend | Blazor WASM (`AiPulse.Client`) |
 | Database | SQLite via Entity Framework Core |
 | Background Jobs | Hangfire with separate SQLite job storage (persists across restarts) |

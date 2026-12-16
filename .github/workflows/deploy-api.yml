@@ -16,7 +16,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
 
       - name: Publish AiPulse.Api
         run: dotnet publish AiPulse.Api -c Release -r linux-x64 --self-contained false -o publish

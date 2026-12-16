@@ -113,7 +113,7 @@ Passing tests, CI checks, architectural review, and human approval are required 
 
 | Concern | Choice |
 |---|---|
-| API | C# .NET 8 — ASP.NET Core Web API (`AiPulse.Api`) |
+| API | C# .NET 10 — ASP.NET Core Web API (`AiPulse.Api`) |
 | Frontend | Blazor WASM (`AiPulse.Client`) |
 | Database | SQLite via Entity Framework Core |
 | Background Jobs | Hangfire (SQLite storage) |
@@ -140,7 +140,7 @@ dotnet test
 
 The API runs at `http://localhost:5293`. For a local frontend, set `ApiBaseUrl` to `http://localhost:5293` in `AiPulse.Client/wwwroot/appsettings.Development.json` and run `dotnet run --project AiPulse.Client --launch-profile http`. The client runs at `http://localhost:5243`. Its checked-in configuration points to the production API.
 
-Requirements: [.NET 8 SDK](https://dotnet.microsoft.com/download)
+Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download)
 
 ---
 
